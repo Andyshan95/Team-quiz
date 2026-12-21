@@ -10,8 +10,8 @@
      Both are designed to be public, so it is fine that they are
      visible in this file.
      ============================================================ */
-  window.QUIZ_SUPABASE_URL = "https://rpcynsyhgdggzfwkzixp.supabase.co";
-  window.QUIZ_SUPABASE_KEY = "sb_publishable_VzvbRIJYUtHBTxiKPE67qw_iuw1T-IC";
+  window.QUIZ_SUPABASE_URL = "PASTE-YOUR-PROJECT-URL-HERE";
+  window.QUIZ_SUPABASE_KEY = "PASTE-YOUR-PUBLISHABLE-KEY-HERE";
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Team quiz</title>
@@ -192,6 +192,7 @@ button.opt:disabled { cursor: default; }
 }
 .typedrow input:disabled { opacity: .7; }
 .review .thumb { display: block; max-width: 11rem; max-height: 8rem; margin: 0 0 .5rem; border: 1px solid var(--line); border-radius: 4px; }
+.review .thumb.reveal { max-width: min(100%, 26rem); max-height: 18rem; }
 .review .given { list-style: none; margin: .5rem 0; padding: 0; display: grid; gap: .35rem; }
 .review .given li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 0; padding: 0; border: 0; }
 .rule { min-width: 8rem; padding: .25rem .5rem; font: inherit; font-size: .85rem; font-weight: 700; border: 2px solid; border-radius: 4px; cursor: pointer; }
@@ -209,6 +210,10 @@ button.opt:disabled { cursor: default; }
 .picfield { flex: 1; min-width: 12rem; display: grid; gap: .2rem; }
 .picfield label { font-size: .85rem; color: var(--muted); }
 .picfield input { font: inherit; padding: .5rem .6rem; color: var(--ink); border: 2px solid var(--ink); border-radius: 6px; }
+.fullrow { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: 0 0 .6rem 6.25rem; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.fullrow label { color: var(--muted); }
+.fullrow input[type="file"] { font: inherit; font-size: .85rem; max-width: 100%; }
+@media (max-width: 36rem) { .fullrow { padding-left: 0; } }
 .field input[type="file"] { padding: .4rem; }
 </style>
 </head>
@@ -349,7 +354,10 @@ button.opt:disabled { cursor: default; }
         if (kind === "picture") {
           // A picture question: where the image is stored, and the answers to accept.
           const answers = (Array.isArray(item.answers) ? item.answers : []).map((a) => String(a).trim()).filter(Boolean);
-          if (typeof item.img === "string" && item.img && answers.length) questions.push({ img: item.img, answers });
+          // "full" is an optional second picture (say, the uncropped original) shown only with the answers.
+          if (typeof item.img === "string" && item.img && answers.length) {
+            questions.push({ img: item.img, answers, full: typeof item.full === "string" ? item.full : "" });
+          }
           continue;
         }
         if (typeof item.q !== "string" || !Array.isArray(item.options)) continue;
@@ -819,7 +827,9 @@ button.opt:disabled { cursor: default; }
     // The answer sheet: each question as players saw it, plus the right answer.
     const review = round.questions.map((item, q) => {
       const qid = "r" + r + "q" + q;
-      if (picture) return { qid, kind: "picture", img: picUrl(item.img), answer: item.answers[0], given: [], right: 0 };
+      if (picture) {
+        return { qid, kind: "picture", img: picUrl(item.img), full: item.full ? picUrl(item.full) : "", answer: item.answers[0], given: [], right: 0 };
+      }
       const order = orderFor(r, q);
       return {
         qid, kind: "choice", text: item.q, options: order.map((i) => item.options[i]),
@@ -916,7 +926,7 @@ button.opt:disabled { cursor: default; }
   /* ---------- Question editor (host) ---------- */
   // The editor works on a copy (the "draft"), so nothing changes for
   // players until Save is pressed, and Cancel throws the copy away.
-  const picturePaths = (list) => list.flatMap((r) => (r.kind === "picture" ? r.questions.map((q) => q.img) : []));
+  const picturePaths = (list) => list.flatMap((r) => (r.kind === "picture" ? r.questions.flatMap((q) => [q.img, q.full].filter(Boolean)) : []));
   const redrawSetup = () => { draftVersion += 1; render(); };
 
   function openSetup() {
@@ -924,7 +934,7 @@ button.opt:disabled { cursor: default; }
       title: config.title, note: "", uploaded: [],
       rounds: rounds.map((r) => (r.kind === "picture"
         ? { kind: "picture", name: r.name, seconds: String(secondsOf(r)), prompt: r.prompt,
-            items: r.questions.map((q) => ({ img: q.img, answers: q.answers.join(" | ") })) }
+            items: r.questions.map((q) => ({ img: q.img, full: q.full || "", answers: q.answers.join(" | ") })) }
         : { kind: "choice", name: r.name, seconds: String(secondsOf(r)), text: r.questions.map(lineOf).join("\n") })),
     };
     screenMode = "setup"; redrawSetup();
@@ -965,13 +975,32 @@ button.opt:disabled { cursor: default; }
         const id = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
         const path = id + ".jpg";            // a random name gives nothing away
         unwrap(await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", cacheControl: "86400" }));
-        roundDraft.items.push({ img: path, answers: "" });
+        roundDraft.items.push({ img: path, full: "", answers: "" });
         draft.uploaded.push(path);
       } catch (e) { console.warn(e); failed += 1; lastError = (e && e.message) || ""; }
     }
     draft.note = failed
       ? failed + (failed === 1 ? " picture" : " pictures") + " couldn’t be added. Use JPG or PNG files, and check the latest setup script has been run in Supabase." + (lastError ? " Details: " + lastError : "")
       : "";
+    redrawSetup();
+  }
+
+  // Attach the picture shown with the answer (for example the full,
+  // uncropped original) to one picture question.
+  async function setAnswerPicture(item, file, statusEl) {
+    statusEl.textContent = "Uploading";
+    try {
+      const blob = await shrinkPicture(file);
+      const id = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+      const path = id + ".jpg";
+      unwrap(await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", cacheControl: "86400" }));
+      item.full = path;
+      draft.uploaded.push(path);
+      draft.note = "";
+    } catch (e) {
+      console.warn(e);
+      draft.note = "That picture couldn’t be added. Use a JPG or PNG file." + (e && e.message ? " Details: " + e.message : "");
+    }
     redrawSetup();
   }
 
@@ -986,7 +1015,7 @@ button.opt:disabled { cursor: default; }
         const questions = [];
         d.items.forEach((it, j) => {
           const answers = it.answers.split("|").map((a) => a.trim()).filter(Boolean);
-          if (answers.length) questions.push({ img: it.img, answers });
+          if (answers.length) questions.push(it.full ? { img: it.img, answers, full: it.full } : { img: it.img, answers });
           else errors.push(label + ", picture " + (j + 1) + ": type the answer.");
         });
         if (!d.items.length) errors.push(label + ": add at least one picture.");
@@ -1009,7 +1038,7 @@ button.opt:disabled { cursor: default; }
       unwrap(await sb.from("quiz_bank").upsert(rows));                               // add or replace these rounds
       unwrap(await sb.from("quiz_bank").delete().not("id", "in", "(" + rows.map((r) => r.id).join(",") + ")"));  // drop any left over
       // Delete stored pictures that no round uses any more.
-      const keep = new Set(rows.flatMap((r) => (r.meta.kind === "picture" ? r.questions.map((q) => q.img) : [])));
+      const keep = new Set(rows.flatMap((r) => (r.meta.kind === "picture" ? r.questions.flatMap((q) => [q.img, q.full].filter(Boolean)) : [])));
       await removePictures([...new Set([...picturePaths(rounds), ...draft.uploaded])].filter((p) => !keep.has(p)));
       await loadBank(); await loadQuiz();
       draft = null; screenMode = null; render();
@@ -1135,13 +1164,28 @@ button.opt:disabled { cursor: default; }
           onchange: (e) => { const files = [...e.target.files]; if (files.length) addPictures(d, files, status); } });
         body = [
           field("Question shown with each picture", bind(el("input", { id: n + "prompt", type: "text", maxlength: "80", placeholder: "Who or what is this?" }), d, "prompt")),
-          el("ol", { class: "pics" }, d.items.map((it, j) => el("li", null,
-            el("img", { src: picUrl(it.img), alt: "Picture " + (j + 1), loading: "lazy" }),
-            el("div", { class: "picfield" },
-              el("label", { for: n + "a" + j, text: "Answer for picture " + (j + 1) }),
-              bind(el("input", { id: n + "a" + j, type: "text", maxlength: "200", placeholder: "Right answer | another accepted answer" }), it, "answers")),
-            small("Remove", () => { d.items.splice(j, 1); redrawSetup(); })))),
-          field("Add pictures", picker, "Choose one or more JPG or PNG files, then type each answer. To accept more than one answer, separate them with |, for example Cillian Murphy | Murphy."),
+          el("ol", { class: "pics" }, d.items.map((it, j) => {
+            // Second row: the optional picture shown with the answer.
+            const fullStatus = el("span", { class: "note", role: "status" });
+            const fullRow = it.full
+              ? el("div", { class: "fullrow" },
+                  el("img", { src: picUrl(it.full), alt: "Answer picture " + (j + 1), loading: "lazy" }),
+                  el("span", { class: "note", text: "Shown with the answer at the end of the round." }),
+                  small("Remove answer picture", () => { it.full = ""; redrawSetup(); }))
+              : el("div", { class: "fullrow" },
+                  el("label", { for: n + "f" + j, text: "Answer picture (optional)" }),
+                  el("input", { id: n + "f" + j, type: "file", accept: "image/*",
+                    onchange: (e) => { if (e.target.files[0]) setAnswerPicture(it, e.target.files[0], fullStatus); } }),
+                  fullStatus);
+            return el("li", null,
+              el("img", { src: picUrl(it.img), alt: "Picture " + (j + 1), loading: "lazy" }),
+              el("div", { class: "picfield" },
+                el("label", { for: n + "a" + j, text: "Answer for picture " + (j + 1) }),
+                bind(el("input", { id: n + "a" + j, type: "text", maxlength: "200", placeholder: "Right answer | another accepted answer" }), it, "answers")),
+              small("Remove", () => { d.items.splice(j, 1); redrawSetup(); }),
+              fullRow);
+          })),
+          field("Add pictures", picker, "Choose one or more JPG or PNG files, then type each answer. To accept more than one answer, separate them with |, for example Cillian Murphy | Murphy. Each picture can also have an answer picture, such as the full uncropped original, which players only see with the answers."),
           status,
         ];
       } else {
@@ -1294,7 +1338,9 @@ button.opt:disabled { cursor: default; }
           : el("p", { class: "note", text: "Nobody typed an answer." });
       }
       return el("li", null,
-        picture ? el("img", { class: "thumb", src: str(item.img), alt: "Picture " + (i + 1), loading: "lazy" }) : el("p", { class: "rq", text: str(item.text) }),
+        picture
+          ? el("img", { class: item.full ? "thumb reveal" : "thumb", src: str(item.full) || str(item.img), alt: "Picture " + (i + 1), loading: "lazy" })
+          : el("p", { class: "rq", text: str(item.text) }),
         el("p", { class: "ra" }, el("strong", { text: picture ? str(item.answer) : String(options[item.correct]) })),
         yours, given,
         el("p", { class: "note", text: right + " of " + playerCount + (playerCount === 1 ? " player" : " players") + " got it right" }));
