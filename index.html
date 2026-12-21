@@ -10,8 +10,8 @@
      Both are designed to be public, so it is fine that they are
      visible in this file.
      ============================================================ */
-  window.QUIZ_SUPABASE_URL = "https://rpcynsyhgdggzfwkzixp.supabase.co";
-  window.QUIZ_SUPABASE_KEY = "sb_publishable_VzvbRIJYUtHBTxiKPE67qw_iuw1T-IC";
+  window.QUIZ_SUPABASE_URL = "PASTE-YOUR-PROJECT-URL-HERE";
+  window.QUIZ_SUPABASE_KEY = "PASTE-YOUR-PUBLISHABLE-KEY-HERE";
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Team quiz</title>
@@ -182,6 +182,34 @@ button.opt:disabled { cursor: default; }
   background: var(--surface); border: 2px solid var(--ink); border-radius: 6px;
 }
 .field input[type="number"] { max-width: 8rem; }
+
+/* ---------- Picture rounds ---------- */
+.picwrap { margin: 0 0 1rem; }
+.pic { display: block; max-width: 100%; max-height: min(46vh, 26rem); margin: 0 auto; background: var(--surface); border: 2px solid var(--ink); border-radius: 6px; }
+.typedrow input {
+  flex: 1; min-width: 12rem; font: inherit; font-size: 1.2rem; padding: .7rem .8rem;
+  color: var(--ink); background: var(--surface); border: 2px solid var(--ink); border-radius: 6px;
+}
+.typedrow input:disabled { opacity: .7; }
+.review .thumb { display: block; max-width: 11rem; max-height: 8rem; margin: 0 0 .5rem; border: 1px solid var(--line); border-radius: 4px; }
+.review .given { list-style: none; margin: .5rem 0; padding: 0; display: grid; gap: .35rem; }
+.review .given li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 0; padding: 0; border: 0; }
+.rule { min-width: 8rem; padding: .25rem .5rem; font: inherit; font-size: .85rem; font-weight: 700; border: 2px solid; border-radius: 4px; cursor: pointer; }
+.rule.ok { background: var(--good); color: var(--good-ink); border-color: var(--good); }
+.rule.no { background: transparent; color: var(--bad); border-color: var(--bad); }
+
+/* ---------- Question editor ---------- */
+.roundcard { margin: 1.5rem 0; padding: 1rem; background: var(--surface); border: 2px solid var(--ink); border-radius: 6px; }
+.roundcard h2 { margin: 0; }
+.roundcard .field input, .roundcard .field textarea, .picfield input { background: var(--bg); }
+.spacer { flex: 1; }
+.pics { list-style: none; margin: .5rem 0 1rem; padding: 0; display: grid; gap: .6rem; }
+.pics li { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.pics img { width: 5.5rem; height: 4rem; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; }
+.picfield { flex: 1; min-width: 12rem; display: grid; gap: .2rem; }
+.picfield label { font-size: .85rem; color: var(--muted); }
+.picfield input { font: inherit; padding: .5rem .6rem; color: var(--ink); border: 2px solid var(--ink); border-radius: 6px; }
+.field input[type="file"] { padding: .4rem; }
 </style>
 </head>
 <body>
@@ -210,7 +238,9 @@ button.opt:disabled { cursor: default; }
                   Every open page watches these rows, so when the host moves
                   on, everybody's screen follows.
     quiz_bank     The questions WITH the right answers. The database only
-                  lets the host read it, so players can't peek.
+                  lets the host read it, so players can't peek. A round is
+                  either multiple choice or a picture round, where players
+                  type what they see. Pictures are kept in Supabase Storage.
     quiz_players  One row per player: their name and the answers they tapped.
                   A player can read only their own row; the host reads all.
 
@@ -239,6 +269,8 @@ button.opt:disabled { cursor: default; }
   const BASE_POINTS = 500;       // any correct answer
   const SPEED_POINTS = 500;      // extra, scaled by how much time was left
   const LETTERS = ["A", "B", "C", "D", "E", "F"];
+  const BUCKET = "quiz-pictures";  // where picture-round images are stored
+  const PICTURE_SECONDS = 30;      // default time limit for a picture question
 
   /* ---------- Small helpers ---------- */
   const fmt = (n) => Number(n || 0).toLocaleString("en-GB");
@@ -309,54 +341,105 @@ button.opt:disabled { cursor: default; }
   function parseBank(rows) {
     const out = [];
     for (const b of rows || []) {
+      const meta = b.meta && typeof b.meta === "object" ? b.meta : {};
+      const kind = meta.kind === "picture" ? "picture" : "choice";
       const questions = [];
       for (const item of Array.isArray(b.questions) ? b.questions : []) {
-        if (!item || typeof item.q !== "string" || !Array.isArray(item.options)) continue;
+        if (!item) continue;
+        if (kind === "picture") {
+          // A picture question: where the image is stored, and the answers to accept.
+          const answers = (Array.isArray(item.answers) ? item.answers : []).map((a) => String(a).trim()).filter(Boolean);
+          if (typeof item.img === "string" && item.img && answers.length) questions.push({ img: item.img, answers });
+          continue;
+        }
+        if (typeof item.q !== "string" || !Array.isArray(item.options)) continue;
         const options = item.options.map((o) => String(o)).slice(0, LETTERS.length);
         const answer = Number(item.answer);
         if (options.length < 2 || !Number.isInteger(answer) || answer < 0 || answer >= options.length) continue;
         questions.push({ q: item.q, options, answer });
       }
-      if (questions.length) out.push({ id: String(b.id), order: Number(b.sort) || 0, name: str(b.name) || "Round", questions });
+      if (questions.length) {
+        out.push({
+          id: String(b.id), order: Number(b.sort) || 0, name: str(b.name) || "Round",
+          kind, seconds: Number(meta.seconds) || 0, prompt: str(meta.prompt), questions,
+        });
+      }
     }
     out.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     return out;
   }
+  // Each round has its own time limit; these fill in sensible defaults.
+  const secondsOf = (round) => clamp(Math.round(round.seconds) || (round.kind === "picture" ? PICTURE_SECONDS : config.seconds), 3, 300);
+  const promptOf = (round) => round.prompt || "Who or what is this?";
 
-  // The question editor's plain-text format, one question per line:
-  //   # Round name
+  // One multiple-choice question as a line of text:
   //   Question? | Right answer | Wrong answer | Wrong answer
-  function bankToText(list) {
-    return list.map((r) => ["# " + r.name, ...r.questions.map((q) =>
-      [q.q, q.options[q.answer], ...q.options.filter((_, i) => i !== q.answer)].join(" | "))].join("\n")).join("\n\n");
-  }
-  function textToBank(text) {
-    const out = [], errors = [];
+  const lineOf = (q) => [q.q, q.options[q.answer], ...q.options.filter((_, i) => i !== q.answer)].join(" | ");
+
+  // Read a box of question lines. A line starting with # begins a new round,
+  // so a list with several headings can be pasted into one box.
+  function parseChoiceText(text, name, label, errors) {
+    const out = [], errorsBefore = errors.length;
     let round = null;
     String(text).split(/\r?\n/).forEach((raw, i) => {
-      const line = raw.trim(), n = i + 1;
+      const line = raw.trim(), where = label + ", line " + (i + 1) + ": ";
       if (!line) return;
       if (line.startsWith("#")) {
-        round = { name: line.replace(/^#+\s*/, "").slice(0, 60) || "Round " + (out.length + 1), questions: [] };
+        round = { name: line.replace(/^#+\s*/, "").slice(0, 60) || name, questions: [] };
         out.push(round);
         return;
       }
+      if (!round) { round = { name, questions: [] }; out.push(round); }
       const parts = line.split("|").map((s) => s.trim());
-      if (!round) { errors.push("Line " + n + ": start with a round heading, such as # General knowledge."); return; }
       if (parts.length < 3 || parts.some((s) => !s)) {
-        errors.push("Line " + n + ": write the question, the right answer, then at least one wrong answer, separated by |.");
+        errors.push(where + "write the question, the right answer, then at least one wrong answer, separated by |.");
         return;
       }
-      if (parts.length > 1 + LETTERS.length) { errors.push("Line " + n + ": use no more than " + LETTERS.length + " answers."); return; }
+      if (parts.length > 1 + LETTERS.length) { errors.push(where + "use no more than " + LETTERS.length + " answers."); return; }
       if (new Set(parts.slice(1).map((s) => s.toLowerCase())).size !== parts.length - 1) {
-        errors.push("Line " + n + ": the same answer appears twice.");
+        errors.push(where + "the same answer appears twice.");
         return;
       }
       round.questions.push({ q: parts[0], options: parts.slice(1), answer: 0 });   // the right answer is listed first
     });
-    out.forEach((r) => { if (!r.questions.length) errors.push("Round “" + r.name + "” has no questions."); });
-    if (!out.length && !errors.length) errors.push("Add at least one round.");
-    return { rounds: out, errors };
+    if (errors.length === errorsBefore) {      // only worth saying if no line was already faulted
+      out.forEach((r) => { if (!r.questions.length) errors.push(label + ": “" + r.name + "” has no questions."); });
+      if (!out.length) errors.push(label + ": add at least one question.");
+    }
+    return out;
+  }
+
+  /* ---------- Lenient marking of typed answers ---------- */
+  // "Squash" an answer down to its bare letters and digits: lower case, no
+  // accents, no punctuation, no spaces, no leading "the". So "The Eiffel-Tower"
+  // and "eiffel tower" squash to the same thing.
+  function squash(text) {
+    return String(text).toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
+      .replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+      .replace(/^(the|a|an) /, "").replace(/ /g, "");
+  }
+  // How many single-letter slips separate two words (a wrong, missing or
+  // extra letter, or two letters swapped, each count as one).
+  function editDistance(a, b) {
+    let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (prev2 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+        cur.push(v);
+      }
+      prev2 = prev; prev = cur;
+    }
+    return prev[b.length];
+  }
+  // Longer answers are forgiven more slips; very short ones must be exact.
+  const slipsAllowed = (len) => (len <= 3 ? 0 : len <= 5 ? 1 : len <= 9 ? 2 : len <= 14 ? 3 : 4);
+  function closeEnough(given, accepted) {       // both already squashed
+    if (!given || !accepted) return false;
+    if (given === accepted) return true;
+    if (/\d/.test(given) || /\d/.test(accepted)) return false;   // numbers and dates must be exact
+    return editDistance(given, accepted) <= slipsAllowed(accepted.length);
   }
 
   // Scores as a sorted list with places; equal totals share a place.
@@ -394,6 +477,8 @@ button.opt:disabled { cursor: default; }
   // Local question clock. offsetMs covers someone arriving part-way through.
   let clock = { qid: null, t0: 0, offsetMs: 0, limitMs: 10000, expired: false };
   let localPick = null;                // the tap, shown at once while it saves
+  let typedDraft = { qid: null, text: "" };   // what a player has typed but not yet sent
+  let draft = null, draftVersion = 0;  // host only: the question editor's working copy
   let pickError = "", joinError = "", joining = false;
   let screenMode = null;               // null, "hostLogin" or "setup"
   let busy = false, dockError = "", confirmReset = false, advanceTimer = 0;
@@ -426,6 +511,9 @@ button.opt:disabled { cursor: default; }
     }
     if (status === 429 || /rate limit/i.test(msg)) {
       return "Too many people have joined from this network in the last hour. The host can raise the limit in Supabase under Authentication, Rate Limits.";
+    }
+    if (["42703", "PGRST204"].includes(code)) {
+      return "The quiz database needs updating. The host needs to run the latest setup script in the Supabase SQL Editor.";
     }
     if (["PGRST202", "PGRST205", "42P01", "42883"].includes(code) || /could not find the (function|table)/i.test(msg)) {
       return "The quiz database isn’t set up yet. The host needs to run the setup script in the Supabase SQL Editor.";
@@ -505,7 +593,7 @@ button.opt:disabled { cursor: default; }
   const refreshPlayers = serial(async () => { await loadPlayers(); render(); });
 
   async function loadBank() {
-    rounds = parseBank(unwrap(await sb.from("quiz_bank").select("id, sort, name, questions")));
+    rounds = parseBank(unwrap(await sb.from("quiz_bank").select("id, sort, name, questions, meta")));
     bankReady = true;
   }
 
@@ -552,7 +640,12 @@ button.opt:disabled { cursor: default; }
     if (!clock.qid) return;
     paintTimer();
     if (clock.limitMs - elapsed() <= 0) {
-      if (!clock.expired) { clock.expired = true; render(); }
+      if (!clock.expired) {
+        clock.expired = true;
+        // Time's up with something typed but not sent: send it, so it still counts.
+        if (!isHost && state.kind === "picture" && typedDraft.qid === state.qid && !myAnswer(state.qid)) submitText(typedDraft.text, true);
+        render();
+      }
       return;
     }
     raf = requestAnimationFrame(loop);
@@ -576,7 +669,7 @@ button.opt:disabled { cursor: default; }
   /* ---------- Player actions ---------- */
   function myAnswer(qid) {
     const saved = myDoc && myDoc.a && myDoc.a[qid];
-    if (saved && Number.isInteger(saved.c)) return saved;
+    if (saved && (Number.isInteger(saved.c) || typeof saved.t === "string")) return saved;
     return localPick && localPick.qid === qid ? localPick : null;
   }
   const isJoined = () => !!myDoc && myDoc.game === gameId();
@@ -623,6 +716,27 @@ button.opt:disabled { cursor: default; }
     render();
   }
 
+  // A typed answer for a picture question. Works like pick(), but sends text.
+  async function submitText(text, atTimeUp) {
+    const typed = String(text).trim().slice(0, 80);
+    if (!typed || phaseNow() !== "question" || clock.qid !== state.qid || myAnswer(state.qid)) return;
+    if (!atTimeUp && (clock.expired || elapsed() >= clock.limitMs)) return;
+    const qid = state.qid;
+    const ms = Math.round(Math.min(elapsed(), clock.limitMs));
+    localPick = { qid, t: typed, ms }; pickError = "";
+    render();
+    try {
+      unwrap(await sb.rpc("quiz_answer_text", { p_qid: qid, p_text: typed, p_ms: ms }));
+      await loadMe();
+      if (!(myDoc && myDoc.a && myDoc.a[qid])) throw new Error("answer not recorded");
+    } catch (e) {
+      console.warn(e);
+      if (localPick && localPick.qid === qid) localPick = null;
+      if (phaseNow() === "question" && state.qid === qid) pickError = "That answer didn’t save. Try again if there’s time.";
+    }
+    render();
+  }
+
   /* ---------- Host actions ---------- */
   function rosterFrom(docs) {
     const map = new Map();
@@ -641,7 +755,8 @@ button.opt:disabled { cursor: default; }
     const s = state || {};
     return {
       game: gameId(), title: config.title, r: s.r, roundCount: s.roundCount, roundName: s.roundName,
-      roundNames: s.roundNames, qCount: s.qCount, q: s.q, limit: s.limit, scores: s.scores || {},
+      roundNames: s.roundNames, roundKind: s.roundKind, qCount: s.qCount, q: s.q, limit: s.limit,
+      scores: s.scores || {}, overrides: s.overrides || {},
     };
   }
 
@@ -672,50 +787,68 @@ button.opt:disabled { cursor: default; }
     await writeState({
       game: gameId(), phase: "intro", title: config.title,
       r, roundCount: rounds.length, roundName: round.name, roundNames: rounds.map((x) => x.name),
-      qCount: round.questions.length, q: -1, limit: config.seconds, scores,
+      roundKind: round.kind, qCount: round.questions.length, q: -1, limit: secondsOf(round), scores,
     });
   }
 
   const orderFor = (r, q) => shuffledOrder(gameId() + "|r" + r + "q" + q, rounds[r].questions[q].options.length);
+  // The web address of a stored picture. The file names are random, so a
+  // picture can't be found before its question is shown.
+  const picUrl = (path) => sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 
   async function showQuestion(r, q) {
-    const item = rounds[r] && rounds[r].questions[q];
+    const round = rounds[r], item = round && round.questions[q];
     if (!item) return;
-    const order = orderFor(r, q);
-    await writeState({
-      ...carry(), phase: "question", q, qid: "r" + r + "q" + q,
-      text: item.q, options: order.map((i) => item.options[i]),
-      limit: config.seconds, startedAt: Date.now(),
-    });
+    const base = { ...carry(), phase: "question", q, qid: "r" + r + "q" + q, limit: secondsOf(round), startedAt: Date.now() };
+    if (round.kind === "picture") {
+      await writeState({ ...base, kind: "picture", text: promptOf(round), img: picUrl(item.img) });
+    } else {
+      const order = orderFor(r, q);
+      await writeState({ ...base, kind: "choice", text: item.q, options: order.map((i) => item.options[i]) });
+    }
   }
 
-  // End of a round: read everyone's answers once, mark the whole round, and
-  // show the answers with the new scores. Until this runs, nothing the
-  // players can read says which option was right.
-  async function markRound() {
-    if (phaseNow() !== "question") return;
-    const r = state.r, round = rounds[r];
-    if (!round) throw new Error("Round missing from the bank");
+  // Mark a whole round from everyone's answers. Returns the answer sheet
+  // ("review") and the new scores. `overrides` holds the host's rulings on
+  // typed answers, which win over the automatic spelling check.
+  function computeMarks(r, roster, overrides) {
+    const round = rounds[r], picture = round.kind === "picture";
     const limitMs = (Number(state.limit) || 10) * 1000;
-    const roster = await freshRoster();
-    if (phaseNow() !== "question" || state.r !== r) return;     // already done elsewhere
+    const rulings = overrides || {};
 
-    // The answer sheet: each question as players saw it, plus the right option.
+    // The answer sheet: each question as players saw it, plus the right answer.
     const review = round.questions.map((item, q) => {
+      const qid = "r" + r + "q" + q;
+      if (picture) return { qid, kind: "picture", img: picUrl(item.img), answer: item.answers[0], given: [], right: 0 };
       const order = orderFor(r, q);
       return {
-        qid: "r" + r + "q" + q, text: item.q, options: order.map((i) => item.options[i]),
+        qid, kind: "choice", text: item.q, options: order.map((i) => item.options[i]),
         correct: order.indexOf(item.answer), dist: item.options.map(() => 0),   // dist: picks per option
       };
     });
+    const accepted = round.questions.map((item) => (picture ? item.answers.map(squash) : []));
+    const isRight = (q, key) => {
+      const ruled = rulings[review[q].qid] && rulings[review[q].qid][key];
+      return typeof ruled === "boolean" ? ruled : accepted[q].some((a) => closeEnough(key, a));
+    };
+    const tally = review.map(() => new Map());    // per question: squashed answer -> { t: as typed, n: how many }
+
     const old = state.scores || {};
     const scores = {};
     for (const uid of new Set([...Object.keys(old), ...roster.keys()])) {
       const s = old[uid] || {};
       const rec = roster.get(uid);
-      const perQuestion = review.map((item) => {
+      const perQuestion = review.map((item, q) => {
         const ans = rec && rec.a && rec.a[item.qid];
-        if (!ans || !Number.isInteger(ans.c) || ans.c < 0 || ans.c >= item.dist.length) return 0;
+        if (!ans) return 0;
+        if (picture) {
+          if (typeof ans.t !== "string" || !ans.t.trim()) return 0;
+          const key = squash(ans.t) || ans.t.trim().toLowerCase();
+          const seen = tally[q].get(key) || { t: ans.t.trim(), n: 0 };
+          seen.n += 1; tally[q].set(key, seen);
+          return isRight(q, key) ? pointsFor(Number(ans.ms), limitMs) : 0;
+        }
+        if (!Number.isInteger(ans.c) || ans.c < 0 || ans.c >= item.dist.length) return 0;
         item.dist[ans.c] += 1;
         return ans.c === item.correct ? pointsFor(Number(ans.ms), limitMs) : 0;
       });
@@ -727,7 +860,39 @@ button.opt:disabled { cursor: default; }
         k: rec ? nickOf(rec) : str(s.k),
       };
     }
-    await writeState({ ...carry(), phase: "answers", review, scores });
+    if (picture) {
+      review.forEach((item, q) => {
+        item.given = [...tally[q].entries()]
+          .map(([k, v]) => ({ k, t: v.t, n: v.n, ok: isRight(q, k) }))
+          .sort((a, b) => b.n - a.n || (a.k < b.k ? -1 : 1));
+        item.right = item.given.reduce((sum, g) => sum + (g.ok ? g.n : 0), 0);
+      });
+    }
+    return { review, scores };
+  }
+
+  // End of a round: read everyone's answers once, mark the whole round, and
+  // show the answers with the new scores. Until this runs, nothing the
+  // players can read says which answer was right.
+  async function markRound() {
+    if (phaseNow() !== "question") return;
+    const r = state.r;
+    if (!rounds[r]) throw new Error("Round missing from the bank");
+    const roster = await freshRoster();
+    if (phaseNow() !== "question" || state.r !== r) return;     // already done elsewhere
+    await writeState({ ...carry(), phase: "answers", ...computeMarks(r, roster, state.overrides) });
+  }
+
+  // The host overrules the automatic marking of one typed answer. The whole
+  // round is re-marked, so everyone who typed it gains or loses the points.
+  async function ruleAnswer(qid, key, ok) {
+    if (phaseNow() !== "answers") return;
+    const r = state.r;
+    const overrides = JSON.parse(JSON.stringify(state.overrides || {}));
+    (overrides[qid] = overrides[qid] || {})[key] = ok;
+    const roster = await freshRoster();
+    if (phaseNow() !== "answers" || state.r !== r) return;
+    await writeState({ ...carry(), phase: "answers", overrides, ...computeMarks(r, roster, overrides) });
   }
 
   const setPhase = (phase) => writeState({ ...carry(), phase });
@@ -748,24 +913,106 @@ button.opt:disabled { cursor: default; }
     busy = false; render();
   }
 
-  // Save the title, the time limit and the question list from the editor.
-  async function saveSetup(title, seconds, text, errBox, btn) {
-    const parsed = textToBank(text);
-    if (parsed.errors.length) {
-      errBox.replaceChildren(...parsed.errors.slice(0, 8).map((t) => el("div", { text: t })));
+  /* ---------- Question editor (host) ---------- */
+  // The editor works on a copy (the "draft"), so nothing changes for
+  // players until Save is pressed, and Cancel throws the copy away.
+  const picturePaths = (list) => list.flatMap((r) => (r.kind === "picture" ? r.questions.map((q) => q.img) : []));
+  const redrawSetup = () => { draftVersion += 1; render(); };
+
+  function openSetup() {
+    draft = {
+      title: config.title, note: "", uploaded: [],
+      rounds: rounds.map((r) => (r.kind === "picture"
+        ? { kind: "picture", name: r.name, seconds: String(secondsOf(r)), prompt: r.prompt,
+            items: r.questions.map((q) => ({ img: q.img, answers: q.answers.join(" | ") })) }
+        : { kind: "choice", name: r.name, seconds: String(secondsOf(r)), text: r.questions.map(lineOf).join("\n") })),
+    };
+    screenMode = "setup"; redrawSetup();
+  }
+
+  async function removePictures(paths) {
+    if (!paths.length) return;
+    try { await sb.storage.from(BUCKET).remove(paths); } catch (e) { console.warn(e); }   // tidying up is best-effort
+  }
+
+  function cancelSetup() {
+    const inUse = new Set(picturePaths(rounds));
+    removePictures(draft.uploaded.filter((p) => !inUse.has(p)));     // pictures added, then abandoned
+    draft = null; screenMode = null; render();
+  }
+
+  // Shrink a picture in the browser before uploading: it loads faster for
+  // players, and it strips hidden details such as where a photo was taken.
+  async function shrinkPicture(file) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);   // see-through areas become white
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("could not convert the picture"))), "image/jpeg", 0.85));
+  }
+
+  async function addPictures(roundDraft, files, statusEl) {
+    let failed = 0, lastError = "";
+    for (let i = 0; i < files.length; i++) {
+      statusEl.textContent = "Uploading " + (i + 1) + " of " + files.length;
+      try {
+        const blob = await shrinkPicture(files[i]);
+        const id = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+        const path = id + ".jpg";            // a random name gives nothing away
+        unwrap(await sb.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg", cacheControl: "86400" }));
+        roundDraft.items.push({ img: path, answers: "" });
+        draft.uploaded.push(path);
+      } catch (e) { console.warn(e); failed += 1; lastError = (e && e.message) || ""; }
+    }
+    draft.note = failed
+      ? failed + (failed === 1 ? " picture" : " pictures") + " couldn’t be added. Use JPG or PNG files, and check the latest setup script has been run in Supabase." + (lastError ? " Details: " + lastError : "")
+      : "";
+    redrawSetup();
+  }
+
+  // Check the draft, then save the title and every round.
+  async function saveSetup(errBox, btn) {
+    const errors = [], rows = [];
+    draft.rounds.forEach((d, i) => {
+      const label = "Round " + (i + 1);
+      const name = d.name.trim().slice(0, 60) || label;
+      const seconds = clamp(Math.round(Number(d.seconds)) || (d.kind === "picture" ? PICTURE_SECONDS : 10), 3, 300);
+      if (d.kind === "picture") {
+        const questions = [];
+        d.items.forEach((it, j) => {
+          const answers = it.answers.split("|").map((a) => a.trim()).filter(Boolean);
+          if (answers.length) questions.push({ img: it.img, answers });
+          else errors.push(label + ", picture " + (j + 1) + ": type the answer.");
+        });
+        if (!d.items.length) errors.push(label + ": add at least one picture.");
+        rows.push({ name, questions, meta: { kind: "picture", seconds, prompt: d.prompt.trim().slice(0, 80) } });
+      } else {
+        for (const part of parseChoiceText(d.text, name, label, errors)) {
+          rows.push({ name: part.name, questions: part.questions, meta: { kind: "choice", seconds } });
+        }
+      }
+    });
+    if (!draft.rounds.length) errors.push("Add at least one round.");
+    if (errors.length) {
+      errBox.replaceChildren(...errors.slice(0, 8).map((t) => el("div", { text: t })));
       return;
     }
-    const rows = parsed.rounds.map((r, i) => ({
-      id: "r" + String(i + 1).padStart(2, "0"), sort: i + 1, name: r.name, questions: r.questions,
-    }));
-    const body = { title: title.trim().slice(0, 60) || "Team quiz", seconds: clamp(Math.round(Number(seconds)) || 10, 3, 120) };
+    rows.forEach((row, i) => { row.id = "r" + String(i + 1).padStart(2, "0"); row.sort = i + 1; });
     btn.disabled = true; errBox.textContent = "";
     try {
-      unwrap(await sb.from("quiz_docs").upsert({ key: "config", body }));
+      unwrap(await sb.from("quiz_docs").upsert({ key: "config", body: { title: draft.title.trim().slice(0, 60) || "Team quiz", seconds: config.seconds } }));
       unwrap(await sb.from("quiz_bank").upsert(rows));                               // add or replace these rounds
       unwrap(await sb.from("quiz_bank").delete().not("id", "in", "(" + rows.map((r) => r.id).join(",") + ")"));  // drop any left over
+      // Delete stored pictures that no round uses any more.
+      const keep = new Set(rows.flatMap((r) => (r.meta.kind === "picture" ? r.questions.map((q) => q.img) : [])));
+      await removePictures([...new Set([...picturePaths(rounds), ...draft.uploaded])].filter((p) => !keep.has(p)));
       await loadBank(); await loadQuiz();
-      screenMode = null; render();
+      draft = null; screenMode = null; render();
     } catch (e) {
       console.warn(e);
       errBox.textContent = "Saving didn’t work: " + ((e && e.message) || "check your connection");
@@ -836,8 +1083,8 @@ button.opt:disabled { cursor: default; }
       el("h1", { text: "You’re in" }),
       el("p", { text: "The quiz starts when the host is ready. Keep this page open." }),
       el("h2", { text: "How scoring works" }),
-      el("p", { text: "You get " + config.seconds + " seconds per question. A correct answer scores " + BASE_POINTS +
-        " points, plus up to " + SPEED_POINTS + " more the faster you are. Your first tap is final. Answers and scores are shown at the end of each round." }),
+      el("p", { text: "Every question has a time limit. A correct answer scores " + BASE_POINTS +
+        " points, plus up to " + SPEED_POINTS + " more the faster you are. Your first answer is final. Answers and scores are shown at the end of each round." }),
     ];
   }
 
@@ -856,48 +1103,125 @@ button.opt:disabled { cursor: default; }
       el("h2", { text: "Rounds" }),
       rounds.length
         ? el("ol", { class: "rounds" }, rounds.map((r) =>
-            el("li", { text: r.name + ", " + r.questions.length + (r.questions.length === 1 ? " question" : " questions") })))
+            el("li", { text: r.name + ", " + r.questions.length + " " +
+              (r.kind === "picture" ? "picture" : "question") + (r.questions.length === 1 ? "" : "s") + ", " + secondsOf(r) + " seconds each" })))
         : el("p", { text: "No questions yet. Add some with the button below." }),
       el("p", null, el("button", { class: "btn ghost", type: "button", text: "Edit questions and settings",
-        onclick: () => { screenMode = "setup"; render(); } })),
-      el("p", { class: "note", text: config.seconds + " seconds per question. Right answers stay hidden until you show them at the end of each round, so it’s safe to share your screen." }),
+        onclick: openSetup })),
+      el("p", { class: "note", text: "Right answers stay hidden until you show them at the end of each round, so it’s safe to share your screen." }),
     ];
   }
 
+  // Tie a text box to a field of the draft, so typing updates the draft.
+  function bind(input, obj, key) {
+    input.value = obj[key];
+    input.addEventListener("input", () => { obj[key] = input.value; });
+    return input;
+  }
+
   function setupView() {
-    const title = el("input", { id: "stitle", type: "text", maxlength: "60", value: config.title });
-    const seconds = el("input", { id: "ssecs", type: "number", min: "3", max: "120", value: String(config.seconds) });
-    const text = el("textarea", { id: "sbank", rows: "16", spellcheck: "false" });
-    text.value = bankToText(rounds);
-    const errBox = el("div", { class: "err", role: "alert" });
-    const save = el("button", { class: "btn", type: "button", text: "Save questions and settings",
-      onclick: () => saveSetup(title.value, seconds.value, text.value, errBox, save) });
+    const errBox = el("div", { class: "err", role: "alert", text: draft.note });
+    const save = el("button", { class: "btn", type: "button", text: "Save questions and settings", onclick: () => saveSetup(errBox, save) });
+    const small = (label, fn) => el("button", { class: "btn ghost small", type: "button", text: label, onclick: fn });
+    const move = (i, by) => { const [d] = draft.rounds.splice(i, 1); draft.rounds.splice(i + by, 0, d); redrawSetup(); };
+
+    const cards = draft.rounds.map((d, i) => {
+      const n = "r" + i;      // makes each box's id unique
+      const picture = d.kind === "picture";
+      let body;
+      if (picture) {
+        const status = el("span", { class: "note", role: "status" });
+        const picker = el("input", { id: n + "files", type: "file", accept: "image/*", multiple: true,
+          onchange: (e) => { const files = [...e.target.files]; if (files.length) addPictures(d, files, status); } });
+        body = [
+          field("Question shown with each picture", bind(el("input", { id: n + "prompt", type: "text", maxlength: "80", placeholder: "Who or what is this?" }), d, "prompt")),
+          el("ol", { class: "pics" }, d.items.map((it, j) => el("li", null,
+            el("img", { src: picUrl(it.img), alt: "Picture " + (j + 1), loading: "lazy" }),
+            el("div", { class: "picfield" },
+              el("label", { for: n + "a" + j, text: "Answer for picture " + (j + 1) }),
+              bind(el("input", { id: n + "a" + j, type: "text", maxlength: "200", placeholder: "Right answer | another accepted answer" }), it, "answers")),
+            small("Remove", () => { d.items.splice(j, 1); redrawSetup(); })))),
+          field("Add pictures", picker, "Choose one or more JPG or PNG files, then type each answer. To accept more than one answer, separate them with |, for example Cillian Murphy | Murphy."),
+          status,
+        ];
+      } else {
+        body = field("Questions", bind(el("textarea", { id: n + "text", rows: "10", spellcheck: "false",
+          placeholder: "How many rings are on the Olympic flag? | Five | Four | Six | Seven" }), d, "text"),
+          "One question per line: the question, the right answer, then the wrong answers, separated by |. The answers are shuffled for players. A line starting with # begins another round.");
+      }
+      return el("section", { class: "roundcard" },
+        el("div", { class: "row" },
+          el("h2", { text: "Round " + (i + 1) + ": " + (picture ? "pictures" : "multiple choice") }),
+          el("span", { class: "spacer" }),
+          i > 0 ? small("Move up", () => move(i, -1)) : null,
+          i < draft.rounds.length - 1 ? small("Move down", () => move(i, 1)) : null,
+          small("Remove round", () => { draft.rounds.splice(i, 1); redrawSetup(); })),
+        field("Round name", bind(el("input", { id: n + "name", type: "text", maxlength: "60" }), d, "name")),
+        field("Seconds per question", bind(el("input", { id: n + "secs", type: "number", min: "3", max: "300" }), d, "seconds")),
+        body);
+    });
+
     return [
       el("h1", { text: "Questions and settings" }),
-      field("Quiz title", title),
-      field("Seconds per question", seconds),
-      field("Questions", text, "Start each round with # and its name. Then one question per line: the question, the right answer, then the wrong answers, separated by |. The answers are shuffled for players."),
-      el("p", { class: "note detail", text: "# Sport\nHow many rings are on the Olympic flag? | Five | Four | Six | Seven" }),
+      field("Quiz title", bind(el("input", { id: "stitle", type: "text", maxlength: "60" }), draft, "title")),
+      cards,
+      el("div", { class: "row" },
+        el("button", { class: "btn ghost", type: "button", text: "Add a multiple-choice round",
+          onclick: () => { draft.rounds.push({ kind: "choice", name: "", seconds: String(config.seconds), text: "" }); redrawSetup(); } }),
+        el("button", { class: "btn ghost", type: "button", text: "Add a picture round",
+          onclick: () => { draft.rounds.push({ kind: "picture", name: "", seconds: String(PICTURE_SECONDS), prompt: "", items: [] }); redrawSetup(); } })),
       errBox,
-      el("div", { class: "row" }, save,
-        el("button", { class: "btn ghost", type: "button", text: "Cancel", onclick: () => { screenMode = null; render(); } })),
-    ];
+      el("div", { class: "row" }, save, el("button", { class: "btn ghost", type: "button", text: "Cancel", onclick: cancelSetup })),
+    ].flat();
   }
 
   function introView() {
     return [
       el("p", { class: "kicker", text: "Round " + (state.r + 1) + " of " + state.roundCount }),
       el("h1", { text: str(state.roundName) }),
-      el("p", { text: state.qCount + (state.qCount === 1 ? " question, " : " questions, ") + (Number(state.limit) || config.seconds) + " seconds each." }),
+      el("p", { text: state.qCount + " " + (state.roundKind === "picture" ? "picture" : "question") + (state.qCount === 1 ? ", " : "s, ") + (Number(state.limit) || config.seconds) + " seconds each." }),
+      state.roundKind === "picture" ? el("p", { text: "Type what you see in each picture. Spelling doesn’t have to be exact." }) : null,
       isHost ? null : el("p", { class: "note", text: "Get ready. The first question appears when the host starts it." }),
     ];
   }
 
-  // The question with its options. Players get buttons; the host's copy is
-  // display only. Nothing here shows which option is right.
+  // The question on screen. Multiple choice shows option buttons; a picture
+  // question shows the picture and a box to type in. The host's copy is
+  // display only. Nothing here shows which answer is right.
   function questionBlock() {
     const mine = isHost ? null : myAnswer(state.qid);
     const locked = clock.expired || !!mine;
+    const qid = state.qid;
+    const head = [
+      el("p", { class: "kicker", text: str(state.roundName) + ", question " + (state.q + 1) + " of " + state.qCount }),
+      el("div", { class: "timer", id: "timer", role: "timer", "aria-label": "Seconds left" },
+        el("div", { class: "track" }, el("div", { class: "fill", id: "fill" })),
+        el("div", { class: "secs", id: "secs", text: String(Number(state.limit) || 10) })),
+    ];
+
+    if (state.kind === "picture") {
+      const img = el("img", { class: "pic", src: str(state.img), alt: "Quiz picture" });
+      img.addEventListener("load", () => {
+        // Start this player's countdown when the picture has actually appeared,
+        // so a slow connection doesn't cost thinking time.
+        if (!isHost && clock.qid === qid && !clock.picShown && clock.offsetMs === 0 && performance.now() - clock.t0 < 5000) clock.t0 = performance.now();
+        if (clock.qid === qid) clock.picShown = true;
+      });
+      const nodes = [...head, el("div", { class: "picwrap" }, img), el("h1", { class: "q", text: str(state.text) })];
+      if (!isHost) {
+        const input = el("input", {
+          id: "typed", type: "text", maxlength: "80", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+          placeholder: "Type your answer", "aria-label": "Your answer", disabled: locked,
+          onkeydown: (e) => { if (e.key === "Enter") submitText(input.value); },
+        });
+        input.value = mine ? str(mine.t) : (typedDraft.qid === qid ? typedDraft.text : "");
+        input.addEventListener("input", () => { typedDraft = { qid, text: input.value }; });
+        nodes.push(el("div", { class: "row typedrow" }, input,
+          el("button", { class: "btn", type: "button", disabled: locked, text: "Submit", onclick: () => submitText(input.value) })));
+      }
+      return nodes;
+    }
+
     const options = (state.options || []).map((text, i) => {
       const cls = "opt" + (mine && mine.c === i ? " picked" : "");
       const kids = [el("span", { class: "letter", text: LETTERS[i] }), el("span", { class: "label", text: String(text) })];
@@ -905,14 +1229,7 @@ button.opt:disabled { cursor: default; }
         ? el("div", { class: cls }, kids)
         : el("button", { class: cls, type: "button", disabled: locked, onclick: () => pick(i) }, kids);
     });
-    return [
-      el("p", { class: "kicker", text: str(state.roundName) + ", question " + (state.q + 1) + " of " + state.qCount }),
-      el("div", { class: "timer", id: "timer", role: "timer", "aria-label": "Seconds left" },
-        el("div", { class: "track" }, el("div", { class: "fill", id: "fill" })),
-        el("div", { class: "secs", id: "secs", text: String(Number(state.limit) || 10) })),
-      el("h1", { class: "q", text: str(state.text) }),
-      el("div", { class: "opts" }, options),
-    ];
+    return [...head, el("h1", { class: "q", text: str(state.text) }), el("div", { class: "opts" }, options)];
   }
 
   function standing() {
@@ -928,41 +1245,66 @@ button.opt:disabled { cursor: default; }
     if (isHost) status = clock.expired ? "Time’s up." : "";
     else if (myAnswer(state.qid)) status = "Answer locked in." + waiting;
     else if (clock.expired) status = "Time’s up." + waiting;
+    const hint = !isHost && !status && state.kind === "picture";
     return [
       ...questionBlock(),
+      hint ? el("p", { class: "note", text: "Spelling doesn’t have to be exact. Whatever you’ve typed is sent when the time runs out." }) : null,
       el("p", { class: "status", "aria-live": "polite", text: status }),
       pickError ? el("p", { class: "err", role: "alert", text: pickError }) : null,
     ];
   }
 
   // End of a round: every question with its right answer, and how you did.
+  // For typed answers the host also sees what people wrote, and can overrule
+  // the automatic marking of any of them.
   function answersView() {
     const review = Array.isArray(state.review) ? state.review : [];
     const playerCount = Object.keys(state.scores || {}).length;
     const mineScore = (state.scores && state.scores[me.id]) || {};
+    const typedRound = review.some((item) => item.kind === "picture");
     let rightCount = 0;
     const items = review.map((item, i) => {
+      const picture = item.kind === "picture";
       const options = Array.isArray(item.options) ? item.options : [];
-      const right = Number(Array.isArray(item.dist) && item.dist[item.correct]) || 0;
+      const right = picture ? Number(item.right) || 0 : Number(Array.isArray(item.dist) && item.dist[item.correct]) || 0;
+      const gained = Number(mineScore.p && mineScore.p[i]) || 0;
       let yours = null;
       if (!isHost) {
         const mine = myAnswer(item.qid);
+        const said = mine ? (picture ? str(mine.t) : String(options[mine.c])) : "";
+        const got = mine && (picture ? gained > 0 : mine.c === item.correct);
         if (!mine) yours = el("p", { class: "yours miss", text: "You didn’t answer in time." });
-        else if (mine.c === item.correct) {
+        else if (got) {
           rightCount += 1;
-          yours = el("p", { class: "yours hit", text: "You got it, +" + fmt(mineScore.p && mineScore.p[i]) + " points." });
-        } else yours = el("p", { class: "yours miss", text: "You answered " + String(options[mine.c]) + "." });
+          yours = el("p", { class: "yours hit", text: (picture ? "You typed “" + said + "”. Accepted, +" : "You got it, +") + fmt(gained) + " points." });
+        } else yours = el("p", { class: "yours miss", text: picture ? "You typed “" + said + "”." : "You answered " + said + "." });
+      }
+      let given = null;
+      if (isHost && picture) {
+        const list = Array.isArray(item.given) ? item.given : [];
+        given = list.length
+          ? el("ul", { class: "given" }, list.map((g) => el("li", null,
+              el("button", {
+                id: "rule-" + item.qid + "-" + g.k, class: "rule " + (g.ok ? "ok" : "no"), type: "button", "aria-pressed": String(!!g.ok),
+                title: g.ok ? "Accepted. Click to reject it." : "Not accepted. Click to accept it.",
+                onclick: () => act(() => ruleAnswer(item.qid, g.k, !g.ok)),
+              }, g.ok ? "Accepted" : "Not accepted"),
+              el("span", { class: "giventext", text: str(g.t) }),
+              g.n > 1 ? el("span", { class: "note", text: g.n + " players" }) : null)))
+          : el("p", { class: "note", text: "Nobody typed an answer." });
       }
       return el("li", null,
-        el("p", { class: "rq", text: str(item.text) }),
-        el("p", { class: "ra" }, el("strong", { text: String(options[item.correct]) })),
-        yours,
+        picture ? el("img", { class: "thumb", src: str(item.img), alt: "Picture " + (i + 1), loading: "lazy" }) : el("p", { class: "rq", text: str(item.text) }),
+        el("p", { class: "ra" }, el("strong", { text: picture ? str(item.answer) : String(options[item.correct]) })),
+        yours, given,
         el("p", { class: "note", text: right + " of " + playerCount + (playerCount === 1 ? " player" : " players") + " got it right" }));
     });
     return [
       el("p", { class: "kicker", text: "Round " + (state.r + 1) + " of " + state.roundCount }),
       el("h1", { text: "Answers: " + str(state.roundName) }),
       isHost ? null : el("p", { text: "You got " + rightCount + " of " + review.length + " right and scored " + fmt(mineScore.l) + " points this round." }),
+      isHost && typedRound ? el("p", { class: "note", text: "Typed answers are marked automatically. Click Accepted or Not accepted beside any answer to overrule it; everyone’s scores update straight away." }) : null,
+      !isHost && typedRound ? el("p", { class: "note", text: "The host can still overrule the marking of a typed answer, so your score may change." }) : null,
       el("ol", { class: "review" }, items),
     ];
   }
@@ -1011,17 +1353,17 @@ button.opt:disabled { cursor: default; }
       if (screenMode === "hostLogin") return { key: "hostlogin", build: hostLoginView };
       if (!isJoined()) return { key: "join|" + g + "|" + (phase === "lobby"), build: joinView };
     }
-    if (isHost && screenMode === "setup" && phase === "lobby") return { key: "setup", build: setupView };
+    if (isHost && screenMode === "setup" && phase === "lobby" && draft) return { key: "setup|" + draftVersion, build: setupView };
     const who = isHost ? "h|" : "p|";
     if (phase === "intro") return { key: who + "intro|" + g + state.r, build: introView };
     if (phase === "question") {
       const mine = isHost ? null : myAnswer(state.qid);
       return { key: who + "q|" + g + state.qid + "|" + (mine ? mine.c : "-") + "|" + clock.expired + "|" + pickError, build: questionView };
     }
-    if (phase === "answers") return { key: who + "ans|" + g + state.r, build: answersView };
+    if (phase === "answers") return { key: who + "ans|" + g + state.r + "|" + state.seq, build: answersView };   // redrawn when the host re-marks
     if (phase === "roundEnd") return { key: who + "re|" + g + state.r, build: () => boardView(false) };
     if (phase === "final") return { key: who + "final|" + g, build: () => boardView(true) };
-    if (isHost) return { key: "h|lobby|" + g + "|" + config.title + config.seconds + "|" + rounds.map((r) => r.name + r.questions.length).join(","), build: hostLobby };
+    if (isHost) return { key: "h|lobby|" + g + "|" + config.title + config.seconds + "|" + rounds.map((r) => r.name + r.kind + r.questions.length + secondsOf(r)).join(","), build: hostLobby };
     return { key: "p|lobby|" + g + "|" + config.seconds, build: playerLobby };
   }
 
@@ -1107,8 +1449,11 @@ button.opt:disabled { cursor: default; }
     const view = currentView();
     if (view.key !== lastKey) {
       lastKey = view.key;
+      const focusedId = document.activeElement && document.activeElement.id;   // remember where the keyboard was
       stage.replaceChildren(...view.build().filter(Boolean));
       paintTimer();
+      const back = (focusedId && document.getElementById(focusedId)) || document.getElementById("typed");
+      if (back && !back.disabled && stage.contains(back)) back.focus({ preventScroll: true });
     }
     renderDock();
     refreshDynamic();
