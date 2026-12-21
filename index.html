@@ -215,6 +215,7 @@ button.opt:disabled { cursor: default; }
 .fullrow input[type="file"] { font: inherit; font-size: .85rem; max-width: 100%; }
 @media (max-width: 36rem) { .fullrow { padding-left: 0; } }
 .field input[type="file"] { padding: .4rem; }
+input[type="file"] { max-width: 100%; min-width: 0; }
 
 /* ---------- Answer screen after each question ---------- */
 .opt .count { flex: none; font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -233,7 +234,29 @@ button.opt:disabled { cursor: default; }
 .gain { font-stretch: 75%; font-weight: 800; font-size: clamp(1.6rem, 6vw, 2.4rem); line-height: 1.1; margin: .75rem 0 .25rem; overflow-wrap: anywhere; }
 .given { list-style: none; margin: .5rem 0; padding: 0; display: grid; gap: .35rem; }
 .given li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
-select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var(--surface); border: 2px solid var(--ink); border-radius: 6px; max-width: 100%; }
+
+/* ---------- Player photos ---------- */
+.avatar { flex: none; width: 2rem; height: 2rem; border-radius: 50%; object-fit: cover; vertical-align: middle; background: var(--surface); border: 1.5px solid var(--ink); }
+.avatar.blank { display: inline-grid; place-items: center; font-weight: 800; font-size: .95rem; line-height: 1; color: var(--ink); letter-spacing: 0; }
+.avatar.big { width: 4.5rem; height: 4.5rem; border-width: 2px; }
+.avatar.blank.big { font-size: 2.1rem; }
+.who { display: inline-flex; align-items: center; gap: .5rem; }
+.fastest .fastname { display: flex; align-items: center; gap: .8rem; margin: .25rem 0; }
+.fastest .avatar { border-color: var(--hi-ink); }
+.roster li { display: inline-flex; align-items: center; gap: .45rem; }
+
+/* ---------- Music rounds ---------- */
+.songno { margin: .25rem 0 1rem; font-stretch: 75%; font-weight: 800; font-size: clamp(3.2rem, 15vw, 6.5rem); line-height: 1; letter-spacing: -.02em; }
+.typedcol { display: grid; gap: .35rem; max-width: 30rem; margin: 0 0 .75rem; }
+.typedcol label { font-weight: 700; margin-top: .4rem; }
+.typedcol input {
+  font: inherit; font-size: 1.2rem; padding: .7rem .8rem; width: 100%;
+  color: var(--ink); background: var(--surface); border: 2px solid var(--ink); border-radius: 6px;
+}
+.typedcol input:disabled { opacity: .7; }
+.typedcol div { margin-top: .6rem; }
+.by { font-size: 1.25rem; margin: 0 0 1rem; }
+.listhead { margin: .9rem 0 .2rem; font-weight: 700; font-size: .95rem; }
 </style>
 </head>
 <body>
@@ -263,8 +286,9 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
                   on, everybody's screen follows.
     quiz_bank     The questions WITH the right answers. The database only
                   lets the host read it, so players can't peek. A round is
-                  either multiple choice or a picture round, where players
-                  type what they see. Pictures are kept in Supabase Storage.
+                  multiple choice, a picture round (players type what they
+                  see) or a music round (the host plays a song, players type
+                  its title and artist). Pictures are kept in Supabase Storage.
     quiz_players  One row per player: their name and the answers they tapped.
                   A player can read only their own row; the host reads all.
 
@@ -276,8 +300,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   The host's page is the "controller": it sends each question and moves on
   when the host says so. When a question closes, the host's page reads
   everyone's answers, marks them, and writes the right answer, the quickest
-  correct player and the new scores into the 'state' row together. If that
-  player chose a theme tune, it plays on the host's device only.
+  correct player and the new scores into the 'state' row together.
 */
 (async function main() {
   "use strict";
@@ -296,8 +319,8 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   const LETTERS = ["A", "B", "C", "D", "E", "F"];
   const BUCKET = "quiz-pictures";  // where picture-round images are stored
   const PICTURE_SECONDS = 30;      // default time limit for a picture question
-  const TUNE_SECONDS = 15;         // how much of a theme tune plays before it fades out
-  const TUNE_MAX_BYTES = 3 * 1024 * 1024;   // largest audio clip the editor accepts
+  const MUSIC_SECONDS = 30;        // default time limit for a song in a music round
+  const SEP = "|||";               // joins a typed song title and artist into one saved answer
 
   /* ---------- Small helpers ---------- */
   const fmt = (n) => Number(n || 0).toLocaleString("en-GB");
@@ -369,10 +392,17 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     const out = [];
     for (const b of rows || []) {
       const meta = b.meta && typeof b.meta === "object" ? b.meta : {};
-      const kind = meta.kind === "picture" ? "picture" : "choice";
+      const kind = meta.kind === "picture" || meta.kind === "music" ? meta.kind : "choice";
+      const texts = (list) => (Array.isArray(list) ? list : []).map((a) => String(a).trim()).filter(Boolean);
       const questions = [];
       for (const item of Array.isArray(b.questions) ? b.questions : []) {
         if (!item) continue;
+        if (kind === "music") {
+          // A song: the titles to accept and the artists to accept.
+          const song = texts(item.song), artist = texts(item.artist);
+          if (song.length && artist.length) questions.push({ song, artist });
+          continue;
+        }
         if (kind === "picture") {
           // A picture question: where the image is stored, and the answers to accept.
           const answers = (Array.isArray(item.answers) ? item.answers : []).map((a) => String(a).trim()).filter(Boolean);
@@ -399,7 +429,9 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     return out;
   }
   // Each round has its own time limit; these fill in sensible defaults.
-  const secondsOf = (round) => clamp(Math.round(round.seconds) || (round.kind === "picture" ? PICTURE_SECONDS : config.seconds), 3, 300);
+  const defaultSeconds = (kind) => (kind === "picture" ? PICTURE_SECONDS : kind === "music" ? MUSIC_SECONDS : config.seconds);
+  const secondsOf = (round) => clamp(Math.round(round.seconds) || defaultSeconds(round.kind), 3, 300);
+  const nounOf = (kind) => (kind === "picture" ? "picture" : kind === "music" ? "song" : "question");
   const promptOf = (round) => round.prompt || "Who or what is this?";
 
   // One multiple-choice question as a line of text:
@@ -439,6 +471,30 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     return out;
   }
 
+  // Read a music round's box: one song per line, "Song title | Artist".
+  // A semicolon separates alternatives that should also be accepted.
+  function parseMusicText(text, label, errors) {
+    const out = [];
+    String(text).split(/\r?\n/).forEach((raw, i) => {
+      const line = raw.trim(), where = label + ", line " + (i + 1) + ": ";
+      if (!line) return;
+      const parts = line.split("|").map((p) => p.split(";").map((a) => a.trim()).filter(Boolean));
+      if (parts.length !== 2 || !parts[0].length || !parts[1].length) {
+        errors.push(where + "write the song title, then the artist, separated by |.");
+        return;
+      }
+      out.push({ song: parts[0], artist: parts[1] });
+    });
+    if (!out.length && !errors.some((e) => e.startsWith(label))) errors.push(label + ": add at least one song.");
+    return out;
+  }
+  // A music answer is saved as one piece of text: title, separator, artist.
+  const musicPayload = (song, artist) => (song.trim() || artist.trim() ? song.trim().slice(0, 37) + SEP + artist.trim().slice(0, 37) : "");
+  function splitTyped(text) {
+    const i = String(text).indexOf(SEP);
+    return i < 0 ? [String(text).trim(), ""] : [text.slice(0, i).trim(), text.slice(i + SEP.length).trim()];
+  }
+
   /* ---------- Lenient marking of typed answers ---------- */
   // "Squash" an answer down to its bare letters and digits: lower case, no
   // accents, no punctuation, no spaces, no leading "the". So "The Eiffel-Tower"
@@ -448,6 +504,9 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       .replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
       .replace(/^(the|a|an) /, "").replace(/ /g, "");
   }
+  // The form an answer is compared in. (Falls back to plain lower case for
+  // an answer with no letters or digits at all.)
+  const keyOf = (text) => squash(text) || String(text).trim().toLowerCase();
   // How many single-letter slips separate two words (a wrong, missing or
   // extra letter, or two letters swapped, each count as one).
   function editDistance(a, b) {
@@ -493,8 +552,8 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   let sb = null;                       // the Supabase connection
   let me = { id: null, email: "", anonymous: true };
   let isHost = false;
-  let config = { title: "Team quiz", seconds: 10, tunes: [] };   // tunes: [{ id, name, file }]
-  let tunesInDb = true;                // false if the database predates theme tunes
+  let config = { title: "Team quiz", seconds: 10 };
+  let oldTuneFiles = [];               // audio left from the removed theme-tunes feature; deleted on the next save
   let state = null;                    // the 'state' row's contents
   let ready = false;                   // first load finished
   let myDoc = null;                    // this player's own row
@@ -513,6 +572,9 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   let pickError = "", joinError = "", joining = false;
   let screenMode = null;               // null, "hostLogin" or "setup"
   let busy = false, dockError = "", confirmReset = false, advanceTimer = 0;
+  let photos = new Map(), photosLoaded = false;   // host only: player id -> version of their stored photo
+  let pendingPhoto = null;             // a photo chosen on the join screen: { blob, url }; uploaded on joining
+  let photoNote = "", confirmPhotos = false;
   let lastKey = "", lastDockKey = "", raf = 0;
 
   const gameId = () => (state && state.game) || "g0";
@@ -605,13 +667,8 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     docStamp = stampOf(rows);
     const cfg = rows.find((r) => r.key === "config"), st = rows.find((r) => r.key === "state");
     if (cfg && cfg.body) {
-      config = {
-        title: str(cfg.body.title).slice(0, 60) || "Team quiz",
-        seconds: clamp(Math.round(Number(cfg.body.seconds)) || 10, 3, 120),
-        tunes: (Array.isArray(cfg.body.tunes) ? cfg.body.tunes : [])
-          .filter((t) => t && typeof t.id === "string" && typeof t.file === "string" && t.file)
-          .map((t) => ({ id: t.id, name: str(t.name).slice(0, 40) || "Tune", file: t.file })),
-      };
+      config = { title: str(cfg.body.title).slice(0, 60) || "Team quiz", seconds: clamp(Math.round(Number(cfg.body.seconds)) || 10, 3, 120) };
+      oldTuneFiles = (Array.isArray(cfg.body.tunes) ? cfg.body.tunes : []).map((t) => str(t && t.file)).filter(Boolean);
     }
     applyState(st ? st.body : null);
   }
@@ -623,16 +680,11 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   });
 
   async function loadPlayers() {
-    let res = tunesInDb ? await sb.from("quiz_players").select("user_id, game, nick, answers, tune").eq("game", gameId()) : null;
-    if (!res || (res.error && ["42703", "PGRST204"].includes(String(res.error.code)))) {
-      tunesInDb = false;      // older database without the tune column: carry on without tunes
-      res = await sb.from("quiz_players").select("user_id, game, nick, answers").eq("game", gameId());
-    }
-    const rows = unwrap(res);
-    playerDocs = rows.map((r) => ({ id: r.user_id, rec: { game: r.game, nick: r.nick, tune: str(r.tune), a: r.answers || {} } }));
+    const rows = unwrap(await sb.from("quiz_players").select("user_id, game, nick, answers").eq("game", gameId()));
+    playerDocs = rows.map((r) => ({ id: r.user_id, rec: { game: r.game, nick: r.nick, a: r.answers || {} } }));
     players = rosterFrom(playerDocs);
   }
-  const refreshPlayers = serial(async () => { await loadPlayers(); render(); });
+  const refreshPlayers = serial(async () => { await Promise.all([loadPlayers(), loadPhotos()]); render(); });
 
   async function loadBank() {
     rounds = parseBank(unwrap(await sb.from("quiz_bank").select("id, sort, name, questions, meta")));
@@ -644,32 +696,49 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     myDoc = row ? { game: row.game, nick: row.nick, a: row.answers || {} } : null;
   }
 
-  /* ---------- Theme tunes ---------- */
-  // One clip at a time. It plays for a set number of seconds, then fades out.
-  let tunePlayer = null, tuneTimer = 0;
-  const tuneById = (id) => config.tunes.find((t) => t.id === id) || null;
-  function stopTune() {
-    clearTimeout(tuneTimer);
-    if (tunePlayer) { tunePlayer.pause(); tunePlayer = null; }
+  /* ---------- Player photos ---------- */
+  // Each player may store one small photo, always under the same name, so
+  // no record of it is needed: the address follows from the player's id.
+  const avatarPath = (uid) => "avatars/" + uid + ".jpg";
+
+  // Host: ask storage which players have a photo. The "version" is when the
+  // file last changed; it is added to the picture's address so that a
+  // replaced photo is fetched afresh instead of an old saved copy.
+  async function loadPhotos() {
+    try {
+      const files = unwrap(await sb.storage.from(BUCKET).list("avatars", { limit: 1000 }));
+      photos = new Map((files || []).filter((f) => /\.jpg$/.test(f.name))
+        .map((f) => [f.name.replace(/\.jpg$/, ""), String(Date.parse(f.updated_at || f.created_at || "") || 1)]));
+      photosLoaded = true;
+    } catch (e) { console.warn(e); }
   }
-  function fadeOut(audio) {
-    if (tunePlayer !== audio) return;
-    if (audio.volume <= 0.1) { stopTune(); return; }
-    audio.volume = Math.max(0, audio.volume - 0.1);
-    tuneTimer = setTimeout(() => fadeOut(audio), 80);
+  // Players learn who has a photo from the scores the host publishes.
+  const photoVersion = (uid) => (isHost && photosLoaded ? photos.get(uid) || "" : str(state && state.scores && state.scores[uid] && state.scores[uid].ph));
+
+  // The round picture shown beside a name: the photo, or the name's first letter.
+  function avatar(uid, name, extra) {
+    const v = photoVersion(uid), cls = "avatar" + (extra ? " " + extra : "");
+    if (v) return el("img", { class: cls, src: picUrl(avatarPath(uid)) + "?v=" + encodeURIComponent(v), alt: "", loading: "lazy" });
+    return el("span", { class: cls + " blank", "aria-hidden": "true", text: (str(name).trim()[0] || "?").toUpperCase() });
   }
-  // Play one stored audio file for a number of seconds.
-  function playClip(file, seconds) {
-    stopTune();
-    const audio = new Audio(picUrl(file));
-    tunePlayer = audio;
-    // A browser can refuse to start sound by itself; the Play button is then the way in.
-    audio.play().catch((e) => { console.warn(e); if (tunePlayer === audio) tunePlayer = null; });
-    tuneTimer = setTimeout(() => fadeOut(audio), (seconds || TUNE_SECONDS) * 1000);
+
+  // Crop a chosen picture to a small square before it is uploaded.
+  async function shrinkAvatar(file) {
+    const bitmap = await createImageBitmap(file);
+    const side = Math.min(bitmap.width, bitmap.height), size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);   // the middle square
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("could not convert the picture"))), "image/jpeg", 0.85));
   }
-  function playTune(id, seconds) {
-    const tune = tuneById(id);
-    if (tune) playClip(tune.file, seconds); else stopTune();
+
+  // Host: remove one player's photo, or everyone's.
+  async function removePhotos(uids) {
+    if (uids.length) unwrap(await sb.storage.from(BUCKET).remove(uids.map(avatarPath)));
+    await loadPhotos();
   }
 
   /* ---------- Names ---------- */
@@ -713,7 +782,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       if (!clock.expired) {
         clock.expired = true;
         // Time's up with something typed but not sent: send it, so it still counts.
-        if (!isHost && state.kind === "picture" && typedDraft.qid === state.qid && !myAnswer(state.qid)) submitText(typedDraft.text, true);
+        if (!isHost && typedDraft.qid === state.qid && !myAnswer(state.qid)) submitText(typedDraft.text, true);
         render();
       }
       return;
@@ -744,19 +813,25 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   }
   const isJoined = () => !!myDoc && myDoc.game === gameId();
 
-  async function join(input, tuneSelect) {
+  async function join(input) {
     if (joining) return;
     const nick = input.value.trim().slice(0, 24);
-    const tune = tuneSelect ? tuneSelect.value : "";
     if (!nick) { joinError = "Enter a name for the scoreboard."; return paintJoinError(); }
     joining = true; joinError = ""; paintJoinError();
     try {
-      // The database adds or resets this player's row.
-      let res = await sb.rpc("quiz_join", { p_nick: nick, p_tune: tune });
-      if (res.error && res.error.code === "PGRST202") res = await sb.rpc("quiz_join", { p_nick: nick });   // older database: no tunes
-      unwrap(res);
-      stopTune();
-      try { localStorage.setItem("quiz-nick", nick); localStorage.setItem("quiz-tune", tune); } catch (e) { /* remembering is optional */ }
+      // Photo first, so it is already there when the host's screen shows the new player.
+      photoNote = "";
+      if (pendingPhoto) {
+        const up = await sb.storage.from(BUCKET).upload(avatarPath(me.id), pendingPhoto.blob, { contentType: "image/jpeg", upsert: true, cacheControl: "300" });
+        if (up.error) {
+          console.warn(up.error);
+          photoNote = /row-level security|policy|Unauthorized/i.test(String(up.error.message))
+            ? "You’re in, but photos aren’t switched on for this quiz yet, so yours wasn’t saved."
+            : "You’re in, but your photo didn’t upload.";
+        }
+      }
+      unwrap(await sb.rpc("quiz_join", { p_nick: nick }));     // the database adds or resets this player's row
+      try { localStorage.setItem("quiz-nick", nick); } catch (e) { /* remembering the name is optional */ }
       await loadMe();
     } catch (e) {
       console.warn(e);
@@ -820,7 +895,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   }
   // Read everyone's rows directly, so marking never relies on a slow feed.
   async function freshRoster() {
-    try { await loadPlayers(); } catch (e) { console.warn(e); }
+    try { await Promise.all([loadPlayers(), loadPhotos()]); } catch (e) { console.warn(e); }
     return new Map(players);
   }
   const nickOf = (rec) => str(rec && rec.nick).slice(0, 24);
@@ -857,6 +932,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
         r: rounds.map((_, i) => Number(s.r && s.r[i]) || 0),
         l: 0,
         k: roster.has(uid) ? nickOf(roster.get(uid)) : str(s.k),
+        ph: photosLoaded ? photos.get(uid) || "" : str(s.ph),      // which version of their photo to show, if any
       };
     }
     await writeState({
@@ -874,10 +950,11 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   async function showQuestion(r, q) {
     const round = rounds[r], item = round && round.questions[q];
     if (!item) return;
-    stopTune();
     const base = { ...carry(), phase: "question", q, qid: "r" + r + "q" + q, limit: secondsOf(round), startedAt: Date.now() };
     if (round.kind === "picture") {
       await writeState({ ...base, kind: "picture", text: promptOf(round), img: picUrl(item.img) });
+    } else if (round.kind === "music") {
+      await writeState({ ...base, kind: "music", text: "Song " + (q + 1) });     // players see only the song's number
     } else {
       const order = orderFor(r, q);
       await writeState({ ...base, kind: "choice", text: item.q, options: order.map((i) => item.options[i]) });
@@ -885,18 +962,26 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   }
 
   // Mark a whole round from everyone's answers. Returns the answer sheet
-  // ("review") and the new scores. `overrides` holds the host's rulings on
-  // typed answers, which win over the automatic spelling check.
+  // ("review"), the new scores and the quickest player for each question.
+  // `overrides` holds the host's rulings on typed answers, which win over
+  // the automatic spelling check.
   function computeMarks(r, roster, overrides) {
-    const round = rounds[r], picture = round.kind === "picture";
+    const round = rounds[r], kind = round.kind;
     const limitMs = (Number(state.limit) || 10) * 1000;
     const rulings = overrides || {};
+    const typedRight = (ruleId, key, accepted) => {
+      const ruled = rulings[ruleId] && rulings[ruleId][key];
+      return typeof ruled === "boolean" ? ruled : accepted.some((a) => closeEnough(key, a));
+    };
 
     // The answer sheet: each question as players saw it, plus the right answer.
     const review = round.questions.map((item, q) => {
       const qid = "r" + r + "q" + q;
-      if (picture) {
-        return { qid, kind: "picture", img: picUrl(item.img), full: item.full ? picUrl(item.full) : "", answer: item.answers[0], given: [], right: 0 };
+      if (kind === "picture") {
+        return { qid, kind, img: picUrl(item.img), full: item.full ? picUrl(item.full) : "", answer: item.answers[0], given: [], right: 0 };
+      }
+      if (kind === "music") {
+        return { qid, kind, n: q + 1, song: item.song[0], artist: item.artist[0], givenSong: [], givenArtist: [], rightSong: 0, rightArtist: 0 };
       }
       const order = orderFor(r, q);
       return {
@@ -904,17 +989,20 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
         correct: order.indexOf(item.answer), dist: item.options.map(() => 0),   // dist: picks per option
       };
     });
-    const accepted = round.questions.map((item) => (picture ? item.answers.map(squash) : []));
-    const isRight = (q, key) => {
-      const ruled = rulings[review[q].qid] && rulings[review[q].qid][key];
-      return typeof ruled === "boolean" ? ruled : accepted[q].some((a) => closeEnough(key, a));
-    };
-    const tally = review.map(() => new Map());    // per question: squashed answer -> { t: as typed, n: how many }
-    const fastest = review.map(() => null);       // per question: the quickest correct player, if any
-    const award = (q, uid, rec, ans) => {
-      const ms = Number.isFinite(Number(ans.ms)) ? clamp(Number(ans.ms), 0, limitMs) : limitMs;
-      if (!fastest[q] || ms < fastest[q].ms) fastest[q] = { uid, ms, tune: str(rec.tune) };
-      return pointsFor(ms, limitMs);
+    // The typed parts of each question. A picture has one (the answer); a
+    // song has two (title and artist), each marked and overruled separately.
+    const parts = round.questions.map((item, q) => {
+      const qid = review[q].qid;
+      const part = (ruleId, accepted) => ({ ruleId, accepted: accepted.map(squash), tally: new Map() });   // tally: answer -> { t, n }
+      if (kind === "picture") return [part(qid, item.answers)];
+      if (kind === "music") return [part(qid + "~s", item.song), part(qid + "~a", item.artist)];
+      return [];
+    });
+    // The quickest player per question. Getting more parts right beats being faster.
+    const fastest = review.map(() => null);
+    const note = (q, uid, ms, got, of) => {
+      const f = fastest[q];
+      if (!f || got > f.got || (got === f.got && ms < f.ms)) fastest[q] = { uid, ms, got, of };
     };
 
     const old = state.scores || {};
@@ -925,16 +1013,29 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       const perQuestion = review.map((item, q) => {
         const ans = rec && rec.a && rec.a[item.qid];
         if (!ans) return 0;
-        if (picture) {
-          if (typeof ans.t !== "string" || !ans.t.trim()) return 0;
-          const key = squash(ans.t) || ans.t.trim().toLowerCase();
-          const seen = tally[q].get(key) || { t: ans.t.trim(), n: 0 };
-          seen.n += 1; tally[q].set(key, seen);
-          return isRight(q, key) ? award(q, uid, rec, ans) : 0;
+        const ms = Number.isFinite(Number(ans.ms)) ? clamp(Number(ans.ms), 0, limitMs) : limitMs;
+        const full = pointsFor(ms, limitMs);            // what a fully right answer at this speed is worth
+        if (kind === "choice") {
+          if (!Number.isInteger(ans.c) || ans.c < 0 || ans.c >= item.dist.length) return 0;
+          item.dist[ans.c] += 1;
+          if (ans.c !== item.correct) return 0;
+          note(q, uid, ms, 1, 1);
+          return full;
         }
-        if (!Number.isInteger(ans.c) || ans.c < 0 || ans.c >= item.dist.length) return 0;
-        item.dist[ans.c] += 1;
-        return ans.c === item.correct ? award(q, uid, rec, ans) : 0;
+        if (typeof ans.t !== "string") return 0;
+        const typed = kind === "music" ? splitTyped(ans.t) : [ans.t];
+        let got = 0;
+        parts[q].forEach((part, i) => {
+          const text = str(typed[i]).trim();
+          if (!text) return;
+          const key = keyOf(text);
+          const seen = part.tally.get(key) || { t: text, n: 0 };
+          seen.n += 1; part.tally.set(key, seen);
+          if (typedRight(part.ruleId, key, part.accepted)) got += 1;
+        });
+        if (!got) return 0;
+        note(q, uid, ms, got, parts[q].length);
+        return Math.round(full * got / parts[q].length);   // a song: half for the title, half for the artist
       });
       const roundTotal = perQuestion.reduce((a, b) => a + b, 0);
       const perRound = Array.from({ length: state.roundCount }, (_, i) => Number(s.r && s.r[i]) || 0);
@@ -942,16 +1043,21 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       scores[uid] = {
         t: perRound.reduce((a, b) => a + b, 0), r: perRound, l: roundTotal, p: perQuestion,
         k: rec ? nickOf(rec) : str(s.k),
+        ph: photosLoaded ? photos.get(uid) || "" : str(s.ph),
       };
     }
-    if (picture) {
-      review.forEach((item, q) => {
-        item.given = [...tally[q].entries()]
-          .map(([k, v]) => ({ k, t: v.t, n: v.n, ok: isRight(q, k) }))
-          .sort((a, b) => b.n - a.n || (a.k < b.k ? -1 : 1));
-        item.right = item.given.reduce((sum, g) => sum + (g.ok ? g.n : 0), 0);
-      });
-    }
+    // What people typed, for the host's review, most common first.
+    const listOf = (part) => [...part.tally.entries()]
+      .map(([k, v]) => ({ k, t: v.t, n: v.n, ok: typedRight(part.ruleId, k, part.accepted) }))
+      .sort((a, b) => b.n - a.n || (a.k < b.k ? -1 : 1));
+    const countOk = (list) => list.reduce((sum, g) => sum + (g.ok ? g.n : 0), 0);
+    review.forEach((item, q) => {
+      if (kind === "picture") { item.given = listOf(parts[q][0]); item.right = countOk(item.given); }
+      if (kind === "music") {
+        item.givenSong = listOf(parts[q][0]); item.rightSong = countOk(item.givenSong);
+        item.givenArtist = listOf(parts[q][1]); item.rightArtist = countOk(item.givenArtist);
+      }
+    });
     return { review, scores, fastest };
   }
 
@@ -965,8 +1071,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   }
 
   // A question closes: read everyone's answers, mark the round so far, and
-  // show this question's answer with the quickest correct player. Their
-  // theme tune, if they chose one, plays here on the host's device.
+  // show this question's answer with the quickest correct player.
   async function revealQuestion() {
     if (phaseNow() !== "question") return;
     const r = state.r, qid = state.qid;
@@ -975,7 +1080,6 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     if (phaseNow() !== "question" || state.qid !== qid) return;     // already done elsewhere
     const marks = computeMarks(r, roster, state.overrides);
     await writeState(revealFields(marks, state.overrides || {}));
-    if (state.fastest && state.fastest.tune) playTune(state.fastest.tune);
   }
 
   // End of a round: the full list of answers, with the round's scores.
@@ -1030,11 +1134,15 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
 
   function openSetup() {
     draft = {
-      title: config.title, note: "", uploaded: [], tunes: config.tunes.map((t) => ({ ...t })),
-      rounds: rounds.map((r) => (r.kind === "picture"
-        ? { kind: "picture", name: r.name, seconds: String(secondsOf(r)), prompt: r.prompt,
-            items: r.questions.map((q) => ({ img: q.img, full: q.full || "", answers: q.answers.join(" | ") })) }
-        : { kind: "choice", name: r.name, seconds: String(secondsOf(r)), text: r.questions.map(lineOf).join("\n") })),
+      title: config.title, note: "", uploaded: [],
+      rounds: rounds.map((r) => {
+        const base = { kind: r.kind, name: r.name, seconds: String(secondsOf(r)) };
+        if (r.kind === "picture") {
+          return { ...base, prompt: r.prompt, items: r.questions.map((q) => ({ img: q.img, full: q.full || "", answers: q.answers.join(" | ") })) };
+        }
+        if (r.kind === "music") return { ...base, text: r.questions.map((q) => q.song.join("; ") + " | " + q.artist.join("; ")).join("\n") };
+        return { ...base, text: r.questions.map(lineOf).join("\n") };
+      }),
     };
     screenMode = "setup"; redrawSetup();
   }
@@ -1045,9 +1153,8 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   }
 
   function cancelSetup() {
-    const inUse = new Set([...picturePaths(rounds), ...config.tunes.map((t) => t.file)]);
-    removePictures(draft.uploaded.filter((p) => !inUse.has(p)));     // files added, then abandoned
-    stopTune();
+    const inUse = new Set(picturePaths(rounds));
+    removePictures(draft.uploaded.filter((p) => !inUse.has(p)));     // pictures added, then abandoned
     draft = null; screenMode = null; render();
   }
 
@@ -1085,28 +1192,6 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     redrawSetup();
   }
 
-  // Upload audio clips as theme tunes. They are stored as they are (not
-  // converted), so the editor only takes reasonably small files.
-  async function addTunes(files, statusEl) {
-    const problems = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      statusEl.textContent = "Uploading " + (i + 1) + " of " + files.length;
-      if (!/^audio\//.test(file.type)) { problems.push(file.name + " is not an audio file."); continue; }
-      if (file.size > TUNE_MAX_BYTES) { problems.push(file.name + " is over 3 MB. Use a shorter clip."); continue; }
-      try {
-        const id = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
-        const ext = (file.name.match(/\.[a-z0-9]{2,5}$/i) || [".mp3"])[0].toLowerCase();
-        const path = id + ext;
-        unwrap(await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type, cacheControl: "86400" }));
-        draft.tunes.push({ id: id.slice(0, 8), name: file.name.replace(/\.[^.]+$/, "").slice(0, 40), file: path });
-        draft.uploaded.push(path);
-      } catch (e) { console.warn(e); problems.push(file.name + " couldn’t be uploaded." + (e && e.message ? " Details: " + e.message : "")); }
-    }
-    draft.note = problems.join(" ");
-    redrawSetup();
-  }
-
   // Attach the picture shown with the answer (for example the full,
   // uncropped original) to one picture question.
   async function setAnswerPicture(item, file, statusEl) {
@@ -1132,7 +1217,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     draft.rounds.forEach((d, i) => {
       const label = "Round " + (i + 1);
       const name = d.name.trim().slice(0, 60) || label;
-      const seconds = clamp(Math.round(Number(d.seconds)) || (d.kind === "picture" ? PICTURE_SECONDS : 10), 3, 300);
+      const seconds = clamp(Math.round(Number(d.seconds)) || defaultSeconds(d.kind), 3, 300);
       if (d.kind === "picture") {
         const questions = [];
         d.items.forEach((it, j) => {
@@ -1142,6 +1227,8 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
         });
         if (!d.items.length) errors.push(label + ": add at least one picture.");
         rows.push({ name, questions, meta: { kind: "picture", seconds, prompt: d.prompt.trim().slice(0, 80) } });
+      } else if (d.kind === "music") {
+        rows.push({ name, questions: parseMusicText(d.text, label, errors), meta: { kind: "music", seconds } });
       } else {
         for (const part of parseChoiceText(d.text, name, label, errors)) {
           rows.push({ name: part.name, questions: part.questions, meta: { kind: "choice", seconds } });
@@ -1156,15 +1243,12 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     rows.forEach((row, i) => { row.id = "r" + String(i + 1).padStart(2, "0"); row.sort = i + 1; });
     btn.disabled = true; errBox.textContent = "";
     try {
-      const tunes = draft.tunes.map((t) => ({ id: t.id, name: t.name.trim().slice(0, 40) || "Tune", file: t.file }));
-      unwrap(await sb.from("quiz_docs").upsert({ key: "config", body: { title: draft.title.trim().slice(0, 60) || "Team quiz", seconds: config.seconds, tunes } }));
+      unwrap(await sb.from("quiz_docs").upsert({ key: "config", body: { title: draft.title.trim().slice(0, 60) || "Team quiz", seconds: config.seconds } }));
       unwrap(await sb.from("quiz_bank").upsert(rows));                               // add or replace these rounds
       unwrap(await sb.from("quiz_bank").delete().not("id", "in", "(" + rows.map((r) => r.id).join(",") + ")"));  // drop any left over
       // Delete stored pictures that no round uses any more.
-      const keep = new Set([...tunes.map((t) => t.file),
-        ...rows.flatMap((r) => (r.meta.kind === "picture" ? r.questions.flatMap((q) => [q.img, q.full].filter(Boolean)) : []))]);
-      await removePictures([...new Set([...picturePaths(rounds), ...config.tunes.map((t) => t.file), ...draft.uploaded])].filter((p) => !keep.has(p)));
-      stopTune();
+      const keep = new Set(rows.flatMap((r) => (r.meta.kind === "picture" ? r.questions.flatMap((q) => [q.img, q.full].filter(Boolean)) : [])));
+      await removePictures([...new Set([...picturePaths(rounds), ...oldTuneFiles, ...draft.uploaded])].filter((p) => !keep.has(p)));
       await loadBank(); await loadQuiz();
       draft = null; screenMode = null; render();
     } catch (e) {
@@ -1190,31 +1274,17 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     const input = el("input", {
       id: "nick", type: "text", maxlength: "24", autocomplete: "off", value: remembered,
       placeholder: "Your name or team name",
-      onkeydown: (e) => { if (e.key === "Enter") join(input, tuneSelect); },
+      onkeydown: (e) => { if (e.key === "Enter") join(input); },
     });
-    // Theme tune: offered only if the host has loaded some.
-    let tuneSelect = null, tuneField = null;
-    if (config.tunes.length) {
-      let rememberedTune = "";
-      try { rememberedTune = localStorage.getItem("quiz-tune") || ""; } catch (e) { /* fine without it */ }
-      tuneSelect = el("select", { id: "tune" },
-        el("option", { value: "", text: "No tune" }),
-        config.tunes.map((t) => el("option", { value: t.id, selected: t.id === rememberedTune, text: t.name })));
-      tuneField = el("div", { class: "field" },
-        el("label", { for: "tune", text: "Your theme tune" }),
-        el("div", { class: "row" }, tuneSelect,
-          el("button", { class: "btn ghost small", type: "button", text: "Listen", onclick: () => { if (tuneSelect.value) playTune(tuneSelect.value, 8); else stopTune(); } })),
-        el("span", { class: "note", text: "It plays on the host’s screen whenever you’re the quickest to answer correctly." }));
-    }
     const stranger = !me.anonymous && !isHost;   // signed in with a password, but not on the host list
     return [
       el("h1", { text: config.title }),
       late ? el("p", { text: "The quiz has started. Join now and you’ll come in at the next question." }) : null,
       field("Name on the scoreboard", input, "Use your own name, or a team name if you’re sharing a screen."),
-      tuneField,
+      photoField(),
       el("p", { class: "err", id: "joinerr", role: "alert", text: joinError }),
-      el("button", { class: "btn", id: "joinbtn", type: "button", text: "Join the quiz", onclick: () => join(input, tuneSelect) }),
-      el("p", { class: "note", style: "margin-top:1rem", text: "Your name and score are shown to everyone playing." }),
+      el("button", { class: "btn", id: "joinbtn", type: "button", text: "Join the quiz", onclick: () => join(input) }),
+      el("p", { class: "note", style: "margin-top:1rem", text: "Your name, photo and score are shown to everyone playing." }),
       stranger ? el("p", { class: "err", text: "You’re signed in as " + me.email + ", but that account isn’t registered as the quiz host. Check the email in the setup script, run it again in Supabase, then reload this page." }) : null,
       el("p", { style: "margin-top:2.5rem" }, stranger
         ? el("button", { class: "btn ghost small", type: "button", text: "Sign out", onclick: signOut })
@@ -1247,9 +1317,37 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     ];
   }
 
+  // The optional photo chooser on the join screen. The picture is cropped and
+  // shrunk in the browser; it is only uploaded when the player joins.
+  function photoField() {
+    const preview = el("img", { class: "avatar big", alt: "Your photo", hidden: !pendingPhoto, src: pendingPhoto ? pendingPhoto.url : null });
+    const status = el("span", { class: "note", role: "status" });
+    const forget = () => { if (pendingPhoto) URL.revokeObjectURL(pendingPhoto.url); pendingPhoto = null; };
+    const clear = el("button", { class: "btn ghost small", type: "button", text: "Remove photo", hidden: !pendingPhoto,
+      onclick: () => { forget(); picker.value = ""; preview.hidden = true; clear.hidden = true; } });
+    const picker = el("input", { id: "photo", type: "file", accept: "image/*", onchange: async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      status.textContent = "";
+      try {
+        const blob = await shrinkAvatar(file);
+        forget();
+        pendingPhoto = { blob, url: URL.createObjectURL(blob) };
+        preview.src = pendingPhoto.url; preview.hidden = false; clear.hidden = false;
+      } catch (err) { console.warn(err); status.textContent = "That picture couldn’t be read. Try a JPG or PNG."; }
+    } });
+    return el("div", { class: "field" },
+      el("label", { for: "photo", text: "Your photo (optional)" }),
+      el("div", { class: "row" }, preview, picker, clear),
+      el("span", { class: "note", text: "It’s shown to everyone playing, beside your name. If you added one before, it’s kept unless you choose a new one." }),
+      status);
+  }
+
   function playerLobby() {
     return [
       el("h1", { text: "You’re in" }),
+      pendingPhoto && !photoNote ? el("p", null, el("img", { class: "avatar big", src: pendingPhoto.url, alt: "Your photo" })) : null,
+      photoNote ? el("p", { class: "err", text: photoNote }) : null,
       el("p", { text: "The quiz starts when the host is ready. Keep this page open." }),
       el("h2", { text: "How scoring works" }),
       el("p", { text: "Every question has a time limit. A correct answer scores " + BASE_POINTS +
@@ -1269,12 +1367,16 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
         } })),
       el("h2", null, "Players joined: ", el("span", { id: "pcount", text: "0" })),
       el("ul", { class: "roster", id: "roster" }),
-      el("p", { class: "err", id: "tunesold", hidden: true, text: "Theme tunes need a database update before players’ choices can be saved. Run the theme-tunes update script in the Supabase SQL Editor, then reload this page." }),
+      !photos.size ? null : confirmPhotos
+        ? el("p", { class: "row" }, el("span", { text: "Delete every player’s photo?" }),
+            el("button", { class: "btn small", type: "button", text: "Delete photos", onclick: () => { confirmPhotos = false; act(() => removePhotos([...photos.keys()])); } }),
+            el("button", { class: "btn ghost small", type: "button", text: "Keep them", onclick: () => { confirmPhotos = false; render(); } }))
+        : el("p", null, el("button", { class: "btn ghost small", type: "button", text: "Delete all player photos", onclick: () => { confirmPhotos = true; render(); } })),
       el("h2", { text: "Rounds" }),
       rounds.length
         ? el("ol", { class: "rounds" }, rounds.map((r) =>
             el("li", { text: r.name + ", " + r.questions.length + " " +
-              (r.kind === "picture" ? "picture" : "question") + (r.questions.length === 1 ? "" : "s") + ", " + secondsOf(r) + " seconds each" })))
+              nounOf(r.kind) + (r.questions.length === 1 ? "" : "s") + ", " + secondsOf(r) + " seconds each" })))
         : el("p", { text: "No questions yet. Add some with the button below." }),
       el("p", null, el("button", { class: "btn ghost", type: "button", text: "Edit questions and settings",
         onclick: openSetup })),
@@ -1329,6 +1431,9 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
           field("Add pictures", picker, "Choose one or more JPG or PNG files, then type each answer. To accept more than one answer, separate them with |, for example Cillian Murphy | Murphy. Each picture can also have an answer picture, such as the full uncropped original, which players only see with the answers."),
           status,
         ];
+      } else if (d.kind === "music") {
+        body = field("Songs", bind(el("textarea", { id: n + "text", rows: "10", spellcheck: "false", placeholder: "Dancing Queen | ABBA" }), d, "text"),
+          "One song per line, in the order you will play them: the song title, then the artist, separated by |. To accept more than one answer, separate them with a semicolon, for example Uptown Funk | Mark Ronson; Bruno Mars. You play each song yourself; players see only “Song 1”, “Song 2” and so on.");
       } else {
         body = field("Questions", bind(el("textarea", { id: n + "text", rows: "10", spellcheck: "false",
           placeholder: "How many rings are on the Olympic flag? | Five | Four | Six | Seven" }), d, "text"),
@@ -1336,7 +1441,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       }
       return el("section", { class: "roundcard" },
         el("div", { class: "row" },
-          el("h2", { text: "Round " + (i + 1) + ": " + (picture ? "pictures" : "multiple choice") }),
+          el("h2", { text: "Round " + (i + 1) + ": " + (picture ? "pictures" : d.kind === "music" ? "music" : "multiple choice") }),
           el("span", { class: "spacer" }),
           i > 0 ? small("Move up", () => move(i, -1)) : null,
           i < draft.rounds.length - 1 ? small("Move down", () => move(i, 1)) : null,
@@ -1346,23 +1451,6 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
         body);
     });
 
-    // Theme tunes: clips players can choose from when they join.
-    const tuneStatus = el("span", { class: "note", role: "status" });
-    const tunesCard = el("section", { class: "roundcard" },
-      el("h2", { text: "Theme tunes (optional)" }),
-      el("p", { class: "note", style: "margin-top:.4rem", text: "Players pick one of these when they join. When a player is the quickest to answer correctly, the first " + TUNE_SECONDS + " seconds of their tune play on your device." }),
-      el("ol", { class: "pics" }, draft.tunes.map((t, j) => el("li", null,
-        el("div", { class: "picfield" },
-          el("label", { for: "tn" + j, text: "Name shown to players" }),
-          bind(el("input", { id: "tn" + j, type: "text", maxlength: "40" }), t, "name")),
-        small("Play", () => playClip(t.file, 8)),
-        small("Stop", stopTune),
-        small("Remove", () => { draft.tunes.splice(j, 1); redrawSetup(); })))),
-      field("Add tunes", el("input", { id: "tunefiles", type: "file", accept: "audio/*", multiple: true,
-        onchange: (e) => { const files = [...e.target.files]; if (files.length) addTunes(files, tuneStatus); } }),
-        "MP3 or M4A clips, up to 3 MB each. Short clips work best. Use music you have the right to play."),
-      tuneStatus);
-
     return [
       el("h1", { text: "Questions and settings" }),
       field("Quiz title", bind(el("input", { id: "stitle", type: "text", maxlength: "60" }), draft, "title")),
@@ -1370,9 +1458,10 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       el("div", { class: "row" },
         el("button", { class: "btn ghost", type: "button", text: "Add a multiple-choice round",
           onclick: () => { draft.rounds.push({ kind: "choice", name: "", seconds: String(config.seconds), text: "" }); redrawSetup(); } }),
+        el("button", { class: "btn ghost", type: "button", text: "Add a music round",
+          onclick: () => { draft.rounds.push({ kind: "music", name: "", seconds: String(MUSIC_SECONDS), text: "" }); redrawSetup(); } }),
         el("button", { class: "btn ghost", type: "button", text: "Add a picture round",
           onclick: () => { draft.rounds.push({ kind: "picture", name: "", seconds: String(PICTURE_SECONDS), prompt: "", items: [] }); redrawSetup(); } })),
-      tunesCard,
       errBox,
       el("div", { class: "row" }, save, el("button", { class: "btn ghost", type: "button", text: "Cancel", onclick: cancelSetup })),
     ].flat();
@@ -1382,8 +1471,9 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     return [
       el("p", { class: "kicker", text: "Round " + (state.r + 1) + " of " + state.roundCount }),
       el("h1", { text: str(state.roundName) }),
-      el("p", { text: state.qCount + " " + (state.roundKind === "picture" ? "picture" : "question") + (state.qCount === 1 ? ", " : "s, ") + (Number(state.limit) || config.seconds) + " seconds each." }),
+      el("p", { text: state.qCount + " " + nounOf(state.roundKind) + (state.qCount === 1 ? ", " : "s, ") + (Number(state.limit) || config.seconds) + " seconds each." }),
       state.roundKind === "picture" ? el("p", { text: "Type what you see in each picture. Spelling doesn’t have to be exact." }) : null,
+      state.roundKind === "music" ? el("p", { text: "Listen to each song, then type its title and its artist. Each is worth half the points, and spelling doesn’t have to be exact." }) : null,
       isHost ? null : el("p", { class: "note", text: "Get ready. The first question appears when the host starts it." }),
     ];
   }
@@ -1396,7 +1486,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     const locked = clock.expired || !!mine;
     const qid = state.qid;
     const head = [
-      el("p", { class: "kicker", text: str(state.roundName) + ", question " + (state.q + 1) + " of " + state.qCount }),
+      el("p", { class: "kicker", text: str(state.roundName) + ", " + nounOf(state.roundKind) + " " + (state.q + 1) + " of " + state.qCount }),
       el("div", { class: "timer", id: "timer", role: "timer", "aria-label": "Seconds left" },
         el("div", { class: "track" }, el("div", { class: "fill", id: "fill" })),
         el("div", { class: "secs", id: "secs", text: String(Number(state.limit) || 10) })),
@@ -1425,6 +1515,25 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       return nodes;
     }
 
+    if (state.kind === "music") {
+      // The host plays the song; players see only its number and two boxes.
+      const nodes = [...head, el("h1", { class: "songno", text: str(state.text) })];
+      if (isHost) { nodes.push(el("p", { class: "note", text: "Play this song from your playlist now." })); return nodes; }
+      const start = mine ? splitTyped(str(mine.t)) : (typedDraft.qid === qid ? [typedDraft.song || "", typedDraft.artist || ""] : ["", ""]);
+      const box = (id, value) => el("input", { id, type: "text", maxlength: "37", autocomplete: "off", autocapitalize: "off", spellcheck: "false", disabled: locked, value });
+      const song = box("typed", start[0]), artist = box("typed2", start[1]);
+      const send = () => submitText(musicPayload(song.value, artist.value));
+      const sync = () => { typedDraft = { qid, song: song.value, artist: artist.value, text: musicPayload(song.value, artist.value) }; };
+      song.addEventListener("input", sync); artist.addEventListener("input", sync);
+      song.addEventListener("keydown", (e) => { if (e.key === "Enter") artist.focus(); });      // Enter moves on to the artist
+      artist.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+      nodes.push(el("div", { class: "typedcol" },
+        el("label", { for: "typed", text: "Song title" }), song,
+        el("label", { for: "typed2", text: "Artist" }), artist,
+        el("div", null, el("button", { class: "btn", type: "button", disabled: locked, text: "Submit", onclick: send }))));
+      return nodes;
+    }
+
     const options = (state.options || []).map((text, i) => {
       const cls = "opt" + (mine && mine.c === i ? " picked" : "");
       const kids = [el("span", { class: "letter", text: LETTERS[i] }), el("span", { class: "label", text: String(text) })];
@@ -1448,7 +1557,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     if (isHost) status = clock.expired ? "Time’s up." : "";
     else if (myAnswer(state.qid)) status = "Answer locked in." + waiting;
     else if (clock.expired) status = "Time’s up." + waiting;
-    const hint = !isHost && !status && state.kind === "picture";
+    const hint = !isHost && !status && (state.kind === "picture" || state.kind === "music");
     return [
       ...questionBlock(),
       hint ? el("p", { class: "note", text: "Spelling doesn’t have to be exact. Whatever you’ve typed is sent when the time runs out." }) : null,
@@ -1457,34 +1566,61 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     ];
   }
 
-  // Host only: what people typed for one picture question, each with a
-  // button to overrule how it was marked.
-  function givenList(item) {
-    const list = Array.isArray(item.given) ? item.given : [];
-    if (!list.length) return el("p", { class: "note", text: "Nobody typed an answer." });
-    return el("ul", { class: "given" }, list.map((g) => el("li", null,
+  // Host only: what people typed for one answer, each with a button to
+  // overrule how it was marked. `ruleId` says which answer the list is for.
+  function givenList(list, ruleId) {
+    const items = Array.isArray(list) ? list : [];
+    if (!items.length) return el("p", { class: "note", text: "Nobody typed an answer." });
+    return el("ul", { class: "given" }, items.map((g) => el("li", null,
       el("button", {
-        id: "rule-" + item.qid + "-" + g.k, class: "rule " + (g.ok ? "ok" : "no"), type: "button", "aria-pressed": String(!!g.ok),
+        id: "rule-" + ruleId + "-" + g.k, class: "rule " + (g.ok ? "ok" : "no"), type: "button", "aria-pressed": String(!!g.ok),
         title: g.ok ? "Accepted. Click to reject it." : "Not accepted. Click to accept it.",
-        onclick: () => act(() => ruleAnswer(item.qid, g.k, !g.ok)),
+        onclick: () => act(() => ruleAnswer(ruleId, g.k, !g.ok)),
       }, g.ok ? "Accepted" : "Not accepted"),
       el("span", { class: "giventext", text: str(g.t) }),
       g.n > 1 ? el("span", { class: "note", text: g.n + " players" }) : null)));
   }
+  // The host's review block for one question: one list for a picture, two for a song.
+  function reviewLists(item) {
+    if (item.kind === "picture") return [givenList(item.given, item.qid)];
+    if (item.kind === "music") {
+      return [
+        el("p", { class: "listhead", text: "Song titles typed" }), givenList(item.givenSong, item.qid + "~s"),
+        el("p", { class: "listhead", text: "Artists typed" }), givenList(item.givenArtist, item.qid + "~a"),
+      ];
+    }
+    return [];
+  }
+  // Was this typed text accepted? Looked up in the marked list for that answer.
+  function typedOk(list, text) {
+    const key = keyOf(text);
+    const hit = (Array.isArray(list) ? list : []).find((g) => g.k === key);
+    return !!(hit && hit.ok);
+  }
+  // A player's own result on a song, in words.
+  function songResult(item, mine) {
+    const [song, artist] = splitTyped(str(mine.t));
+    const say = (label, text, list) => label + ": " + (text ? "“" + text + "” " + (typedOk(list, text) ? "accepted" : "not accepted") : "left blank") + ".";
+    return say("Song title", song, item.givenSong) + " " + say("Artist", artist, item.givenArtist);
+  }
 
   // After each question: the right answer, the quickest correct player, and
-  // how this player did. The host also gets the tune controls and, for a
-  // picture question, the typed answers to review.
+  // how this player did. For typed answers the host also gets the review.
   function revealView() {
     const item = state.reveal || {};
-    const picture = item.kind === "picture";
+    const kind = item.kind || "choice";
     const mine = isHost ? null : myAnswer(state.qid);
-    const nodes = [el("p", { class: "kicker", text: str(state.roundName) + ", question " + (state.q + 1) + " of " + state.qCount })];
+    const nodes = [el("p", { class: "kicker", text: str(state.roundName) + ", " + nounOf(kind) + " " + (state.q + 1) + " of " + state.qCount })];
 
-    if (picture) {
+    if (kind === "picture") {
       nodes.push(
         el("div", { class: "picwrap" }, el("img", { class: "pic", src: str(item.full) || str(item.img), alt: "Quiz picture" })),
         el("p", { class: "ra big" }, el("strong", { text: str(item.answer) })));
+    } else if (kind === "music") {
+      nodes.push(
+        el("h1", { class: "q", text: "Song " + item.n }),
+        el("p", { class: "ra big" }, el("strong", { text: str(item.song) })),
+        el("p", { class: "by" }, "by ", el("strong", { text: str(item.artist) })));
     } else {
       const options = Array.isArray(item.options) ? item.options : [];
       nodes.push(
@@ -1500,34 +1636,33 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
         })));
     }
 
-    // The quickest correct player.
+    // The quickest player. In a music round that is the quickest of those
+    // who got the most right, so title and artist beats a faster title alone.
     const fast = state.fastest;
-    const tune = fast && fast.tune ? tuneById(fast.tune) : null;
     nodes.push(fast
       ? el("div", { class: "fastest" },
-          el("p", { class: "fastlabel", text: "Quickest correct answer" }),
-          el("p", { class: "fastname" }, nameNode(fast.uid, str(state.scores && state.scores[fast.uid] && state.scores[fast.uid].k))),
-          el("p", { class: "fasttime", text: (Number(fast.ms) / 1000).toFixed(1) + " seconds" + (tune ? ". Theme tune: " + tune.name : "") }))
-      : el("p", { class: "status", text: "Nobody got this one right." }));
+          el("p", { class: "fastlabel", text: fast.of > 1 && fast.got < fast.of ? "Quickest, with " + fast.got + " of " + fast.of + " right" : "Quickest correct answer" }),
+          el("p", { class: "fastname" }, avatar(fast.uid, str(state.scores && state.scores[fast.uid] && state.scores[fast.uid].k), "big"),
+            nameNode(fast.uid, str(state.scores && state.scores[fast.uid] && state.scores[fast.uid].k))),
+          el("p", { class: "fasttime", text: (Number(fast.ms) / 1000).toFixed(1) + " seconds" }))
+      : el("p", { class: "status", text: kind === "music" ? "Nobody got the song or the artist." : "Nobody got this one right." }));
 
     if (isHost) {
-      if (tune) {
-        nodes.push(el("div", { class: "row" },
-          el("button", { class: "btn ghost small", id: "tuneplay", type: "button", text: "Play tune", onclick: () => playTune(tune.id) }),
-          el("button", { class: "btn ghost small", id: "tunestop", type: "button", text: "Stop tune", onclick: stopTune })));
-      }
-      if (picture) {
+      if (kind !== "choice") {
         nodes.push(
           el("p", { class: "note", style: "margin-top:1rem", text: "Typed answers are marked automatically. Click Accepted or Not accepted to overrule one; scores and the quickest player update straight away." }),
-          givenList(item));
+          reviewLists(item));
       }
     } else {
       const gained = Number(state.scores && state.scores[me.id] && state.scores[me.id].p && state.scores[me.id].p[state.q]) || 0;
       let headline = "Out of time";
-      if (mine) headline = gained > 0 ? "Correct, +" + fmt(gained) + " points" : (picture ? "Not accepted: “" + str(mine.t) + "”" : "Not this one");
-      nodes.push(el("p", { class: "gain", "aria-live": "polite", text: headline }), el("p", { text: standing() }));
+      if (mine && kind === "music") headline = gained > 0 ? "+" + fmt(gained) + " points" : "No points this time";
+      else if (mine) headline = gained > 0 ? "Correct, +" + fmt(gained) + " points" : (kind === "picture" ? "Not accepted: “" + str(mine.t) + "”" : "Not this one");
+      nodes.push(el("p", { class: "gain", "aria-live": "polite", text: headline }),
+        mine && kind === "music" ? el("p", { text: songResult(item, mine) }) : null,
+        el("p", { text: standing() }));
     }
-    return nodes;
+    return nodes.flat();
   }
 
   // End of a round: every question with its right answer, and how you did.
@@ -1536,38 +1671,53 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
   function answersView() {
     const review = Array.isArray(state.review) ? state.review : [];
     const playerCount = Object.keys(state.scores || {}).length;
+    const people = playerCount === 1 ? " player" : " players";
     const mineScore = (state.scores && state.scores[me.id]) || {};
-    const typedRound = review.some((item) => item.kind === "picture");
+    const typedRound = review.some((item) => item.kind === "picture" || item.kind === "music");
+    const musicRound = review.some((item) => item.kind === "music");
     let rightCount = 0;
     const items = review.map((item, i) => {
-      const picture = item.kind === "picture";
+      const kind = item.kind || "choice";
       const options = Array.isArray(item.options) ? item.options : [];
-      const right = picture ? Number(item.right) || 0 : Number(Array.isArray(item.dist) && item.dist[item.correct]) || 0;
       const gained = Number(mineScore.p && mineScore.p[i]) || 0;
       let yours = null;
       if (!isHost) {
         const mine = myAnswer(item.qid);
-        const said = mine ? (picture ? str(mine.t) : String(options[mine.c])) : "";
-        const got = mine && (picture ? gained > 0 : mine.c === item.correct);
         if (!mine) yours = el("p", { class: "yours miss", text: "You didn’t answer in time." });
-        else if (got) {
-          rightCount += 1;
-          yours = el("p", { class: "yours hit", text: (picture ? "You typed “" + said + "”. Accepted, +" : "You got it, +") + fmt(gained) + " points." });
-        } else yours = el("p", { class: "yours miss", text: picture ? "You typed “" + said + "”." : "You answered " + said + "." });
+        else if (kind === "music") {
+          if (gained > 0) rightCount += 1;
+          yours = el("p", { class: "yours " + (gained > 0 ? "hit" : "miss"), text: songResult(item, mine) + (gained > 0 ? " +" + fmt(gained) + " points." : "") });
+        } else {
+          const said = kind === "picture" ? str(mine.t) : String(options[mine.c]);
+          const got = kind === "picture" ? gained > 0 : mine.c === item.correct;
+          if (got) {
+            rightCount += 1;
+            yours = el("p", { class: "yours hit", text: (kind === "picture" ? "You typed “" + said + "”. Accepted, +" : "You got it, +") + fmt(gained) + " points." });
+          } else yours = el("p", { class: "yours miss", text: kind === "picture" ? "You typed “" + said + "”." : "You answered " + said + "." });
+        }
       }
-      const given = isHost && picture ? givenList(item) : null;
-      return el("li", null,
-        picture
-          ? el("img", { class: item.full ? "thumb reveal" : "thumb", src: str(item.full) || str(item.img), alt: "Picture " + (i + 1), loading: "lazy" })
-          : el("p", { class: "rq", text: str(item.text) }),
-        el("p", { class: "ra" }, el("strong", { text: picture ? str(item.answer) : String(options[item.correct]) })),
-        yours, given,
-        el("p", { class: "note", text: right + " of " + playerCount + (playerCount === 1 ? " player" : " players") + " got it right" }));
+      let top, answer, tally;
+      if (kind === "picture") {
+        top = el("img", { class: item.full ? "thumb reveal" : "thumb", src: str(item.full) || str(item.img), alt: "Picture " + (i + 1), loading: "lazy" });
+        answer = el("p", { class: "ra" }, el("strong", { text: str(item.answer) }));
+        tally = (Number(item.right) || 0) + " of " + playerCount + people + " got it right";
+      } else if (kind === "music") {
+        top = el("p", { class: "rq", text: "Song " + item.n });
+        answer = el("p", { class: "ra" }, el("strong", { text: str(item.song) }), " by ", el("strong", { text: str(item.artist) }));
+        tally = "Song title: " + (Number(item.rightSong) || 0) + " of " + playerCount + ". Artist: " + (Number(item.rightArtist) || 0) + " of " + playerCount + ".";
+      } else {
+        top = el("p", { class: "rq", text: str(item.text) });
+        answer = el("p", { class: "ra" }, el("strong", { text: String(options[item.correct]) }));
+        tally = (Number(Array.isArray(item.dist) && item.dist[item.correct]) || 0) + " of " + playerCount + people + " got it right";
+      }
+      return el("li", null, top, answer, yours, isHost ? reviewLists(item) : null, el("p", { class: "note", text: tally }));
     });
     return [
       el("p", { class: "kicker", text: "Round " + (state.r + 1) + " of " + state.roundCount }),
       el("h1", { text: "Answers: " + str(state.roundName) }),
-      isHost ? null : el("p", { text: "You got " + rightCount + " of " + review.length + " right and scored " + fmt(mineScore.l) + " points this round." }),
+      isHost ? null : el("p", { text: musicRound
+        ? "You scored on " + rightCount + " of " + review.length + " songs, for " + fmt(mineScore.l) + " points this round."
+        : "You got " + rightCount + " of " + review.length + " right and scored " + fmt(mineScore.l) + " points this round." }),
       isHost && typedRound ? el("p", { class: "note", text: "Typed answers are marked automatically. Click Accepted or Not accepted beside any answer to overrule it; everyone’s scores update straight away." }) : null,
       !isHost && typedRound ? el("p", { class: "note", text: "The host can still overrule the marking of a typed answer, so your score may change." }) : null,
       el("ol", { class: "review" }, items),
@@ -1589,7 +1739,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     const body = rows.map((row) => {
       const cells = [
         el("td", null, el("span", { class: "place", text: ordinal(row.place) })),
-        el("td", null, nameNode(row.uid, row.k)),
+        el("td", null, el("span", { class: "who" }, avatar(row.uid, row.k), nameNode(row.uid, row.k))),
       ];
       const total = el("td", { class: "num total", text: fmt(row.t) });
       if (final) { cells.push(total); names.forEach((_, i) => cells.push(el("td", { class: "num", text: fmt(row.r[i]) }))); }
@@ -1616,7 +1766,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     const g = gameId(), phase = phaseNow();
     if (!isHost) {
       if (screenMode === "hostLogin") return { key: "hostlogin", build: hostLoginView };
-      if (!isJoined()) return { key: "join|" + g + "|" + (phase === "lobby") + "|" + config.tunes.map((t) => t.id + t.name).join(","), build: joinView };
+      if (!isJoined()) return { key: "join|" + g + "|" + (phase === "lobby"), build: joinView };
     }
     if (isHost && screenMode === "setup" && phase === "lobby" && draft) return { key: "setup|" + draftVersion, build: setupView };
     const who = isHost ? "h|" : "p|";
@@ -1627,12 +1777,12 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     }
     if (phase === "reveal") {
       const mine = isHost ? null : myAnswer(state.qid);
-      return { key: who + "rev|" + g + state.qid + "|" + state.seq + "|" + (mine ? "y" : "n") + config.tunes.length, build: revealView };
+      return { key: who + "rev|" + g + state.qid + "|" + state.seq + "|" + (mine ? "y" : "n"), build: revealView };
     }
     if (phase === "answers") return { key: who + "ans|" + g + state.r + "|" + state.seq, build: answersView };   // redrawn when the host re-marks
     if (phase === "roundEnd") return { key: who + "re|" + g + state.r, build: () => boardView(false) };
     if (phase === "final") return { key: who + "final|" + g, build: () => boardView(true) };
-    if (isHost) return { key: "h|lobby|" + g + "|" + config.title + config.seconds + "|" + rounds.map((r) => r.name + r.kind + r.questions.length + secondsOf(r)).join(","), build: hostLobby };
+    if (isHost) return { key: "h|lobby|" + g + "|" + (photos.size > 0) + confirmPhotos + "|" + config.title + config.seconds + "|" + rounds.map((r) => r.name + r.kind + r.questions.length + secondsOf(r)).join(","), build: hostLobby };
     return { key: "p|lobby|" + g + "|" + config.seconds, build: playerLobby };
   }
 
@@ -1675,7 +1825,8 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       } else {
         const r = state ? state.r : 0, q = state ? state.q : -1;
         if (phase === "lobby" && rounds.length) actions.append(button("Start round 1: " + rounds[0].name, () => startRound(0)));
-        if (phase === "intro") actions.append(button("Show question 1", () => showQuestion(r, 0)));
+        const noun = nounOf(state && state.roundKind);
+        if (phase === "intro") actions.append(button((noun === "song" ? "Start" : "Show") + " " + noun + " 1", () => showQuestion(r, 0)));
         if (phase === "question") {
           // Locked until everyone has answered or the time is up.
           const next = button("Show answer", revealQuestion);
@@ -1684,7 +1835,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
         }
         if (phase === "reveal") {
           actions.append(q + 1 < state.qCount
-            ? button("Next question", () => showQuestion(r, q + 1))
+            ? button("Next " + noun, () => showQuestion(r, q + 1))
             : button("Show round answers", showRoundAnswers));
         }
         if (phase === "answers") actions.append(button("Show round scores", () => setPhase("roundEnd")));
@@ -1709,12 +1860,10 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
     const roster = document.getElementById("roster");
     if (roster) {
       const ids = [...players.keys()].sort();
-      roster.replaceChildren(...ids.map((uid) => {
-        const tune = tuneById(players.get(uid).tune);
-        return el("li", null, nameNode(uid, nickOf(players.get(uid))), tune ? el("span", { class: "note", text: " (" + tune.name + ")" }) : null);
-      }));
-      const old = document.getElementById("tunesold");
-      if (old) old.hidden = tunesInDb || !config.tunes.length;
+      roster.replaceChildren(...ids.map((uid) => el("li", null,
+        avatar(uid, nickOf(players.get(uid))), nameNode(uid, nickOf(players.get(uid))),
+        photos.has(uid) ? el("button", { class: "btn ghost small", type: "button", text: "Remove photo",
+          onclick: () => act(() => removePhotos([uid])) }) : null)));
       document.getElementById("pcount").textContent = String(ids.length);
     }
   }
@@ -1754,7 +1903,7 @@ select { font: inherit; padding: .6rem .7rem; color: var(--ink); background: var
       try { await sb.auth.signOut({ scope: "local" }); } catch (e) { /* nothing saved */ }
       await connect();
     }
-    await Promise.all([loadQuiz(), isHost ? loadBank() : loadMe(), isHost ? loadPlayers() : null]);
+    await Promise.all([loadQuiz(), isHost ? loadBank() : loadMe(), isHost ? loadPlayers() : null, isHost ? loadPhotos() : null]);
   } catch (e) {
     console.error(e);
     clearTimeout(slowTimer);
