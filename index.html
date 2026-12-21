@@ -257,6 +257,9 @@ input[type="file"] { max-width: 100%; min-width: 0; }
 .typedcol div { margin-top: .6rem; }
 .by { font-size: 1.25rem; margin: 0 0 1rem; }
 .listhead { margin: .9rem 0 .2rem; font-weight: 700; font-size: .95rem; }
+.anskey { margin: .2rem 0 .5rem; padding-left: 1.7rem; font-size: .9rem; color: var(--muted); }
+.anskey li { margin: 0 0 .15rem; }
+.anskey strong { color: var(--ink); }
 </style>
 </head>
 <body>
@@ -434,9 +437,9 @@ input[type="file"] { max-width: 100%; min-width: 0; }
   const nounOf = (kind) => (kind === "picture" ? "picture" : kind === "music" ? "song" : "question");
   const promptOf = (round) => round.prompt || "Who or what is this?";
 
-  // One multiple-choice question as a line of text:
-  //   Question? | Right answer | Wrong answer | Wrong answer
-  const lineOf = (q) => [q.q, q.options[q.answer], ...q.options.filter((_, i) => i !== q.answer)].join(" | ");
+  // One multiple-choice question as a line of text, with * marking the right answer:
+  //   Question? | Wrong answer | *Right answer | Wrong answer
+  const lineOf = (q) => [q.q, ...q.options.map((o, i) => (i === q.answer ? "*" + o : o))].join(" | ");
 
   // Read a box of question lines. A line starting with # begins a new round,
   // so a list with several headings can be pasted into one box.
@@ -453,16 +456,20 @@ input[type="file"] { max-width: 100%; min-width: 0; }
       }
       if (!round) { round = { name, questions: [] }; out.push(round); }
       const parts = line.split("|").map((s) => s.trim());
-      if (parts.length < 3 || parts.some((s) => !s)) {
-        errors.push(where + "write the question, the right answer, then at least one wrong answer, separated by |.");
+      // A * in front of an answer marks it as the right one. With no *, the first answer is taken as right.
+      const starred = parts.slice(1).map((o, j) => (o.startsWith("*") ? j : -1)).filter((j) => j >= 0);
+      const options = parts.slice(1).map((o) => o.replace(/^\*\s*/, ""));
+      if (parts.length < 3 || !parts[0] || options.some((o) => !o)) {
+        errors.push(where + "write the question, then at least two answers, separated by |.");
         return;
       }
-      if (parts.length > 1 + LETTERS.length) { errors.push(where + "use no more than " + LETTERS.length + " answers."); return; }
-      if (new Set(parts.slice(1).map((s) => s.toLowerCase())).size !== parts.length - 1) {
+      if (starred.length > 1) { errors.push(where + "mark only one answer with * as the right one."); return; }
+      if (options.length > LETTERS.length) { errors.push(where + "use no more than " + LETTERS.length + " answers."); return; }
+      if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) {
         errors.push(where + "the same answer appears twice.");
         return;
       }
-      round.questions.push({ q: parts[0], options: parts.slice(1), answer: 0 });   // the right answer is listed first
+      round.questions.push({ q: parts[0], options, answer: starred.length ? starred[0] : 0 });
     });
     if (errors.length === errorsBefore) {      // only worth saying if no line was already faulted
       out.forEach((r) => { if (!r.questions.length) errors.push(label + ": “" + r.name + "” has no questions."); });
@@ -1435,9 +1442,23 @@ input[type="file"] { max-width: 100%; min-width: 0; }
         body = field("Songs", bind(el("textarea", { id: n + "text", rows: "10", spellcheck: "false", placeholder: "Dancing Queen | ABBA" }), d, "text"),
           "One song per line, in the order you will play them: the song title, then the artist, separated by |. To accept more than one answer, separate them with a semicolon, for example Uptown Funk | Mark Ronson; Bruno Mars. You play each song yourself; players see only “Song 1”, “Song 2” and so on.");
       } else {
-        body = field("Questions", bind(el("textarea", { id: n + "text", rows: "10", spellcheck: "false",
-          placeholder: "How many rings are on the Olympic flag? | Five | Four | Six | Seven" }), d, "text"),
-          "One question per line: the question, the right answer, then the wrong answers, separated by |. The answers are shuffled for players. A line starting with # begins another round.");
+        const box = bind(el("textarea", { id: n + "text", rows: "10", spellcheck: "false",
+          placeholder: "How many rings are on the Olympic flag? | Four | *Five | Six | Seven" }), d, "text");
+        // A live answer key under the box: each question with the answer the
+        // quiz will mark as right, so a wrong one is easy to spot before saving.
+        const key = el("ol", { class: "anskey" });
+        const paintKey = () => {
+          const found = parseChoiceText(d.text, "", "", []).flatMap((r) => r.questions);
+          key.replaceChildren(...found.map((q) => el("li", null, q.q + " ", el("strong", { text: q.options[q.answer] }))));
+          keyHead.hidden = !found.length;
+        };
+        const keyHead = el("p", { class: "listhead", text: "Answer key: what the quiz will mark as right" });
+        box.addEventListener("input", paintKey);
+        paintKey();
+        body = [
+          field("Questions", box, "One question per line: the question, then its answers, separated by |. Put * in front of the right answer. If no answer has a *, the first one is taken as right. The answers are shuffled for players. A line starting with # begins another round."),
+          keyHead, key,
+        ];
       }
       return el("section", { class: "roundcard" },
         el("div", { class: "row" },
