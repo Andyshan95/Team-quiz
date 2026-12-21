@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<script>
+  /* ============================================================
+     THE ONLY TWO LINES YOU NEED TO EDIT
+     Replace the text between the quote marks with the values from
+     your Supabase project (the setup guide shows where to find them).
+     Both are designed to be public, so it is fine that they are
+     visible in this file.
+     ============================================================ */
+  window.QUIZ_SUPABASE_URL = "https://rpcynsyhgdggzfwkzixp.supabase.co";
+  window.QUIZ_SUPABASE_KEY = "sb_publishable_VzvbRIJYUtHBTxiKPE67qw_iuw1T-IC";
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Team quiz</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap" rel="stylesheet">
+<style>
+/* ---------- Colour tokens: light first, then dark ---------- */
+:root {
+  --bg: #EEF1F6;        /* answer-sheet paper */
+  --surface: #FFFFFF;
+  --ink: #131A2B;       /* navy ink */
+  --muted: #566076;
+  --line: #C7CFDD;
+  --hi: #FFD60A;        /* highlighter yellow: timer, your pick, the leader */
+  --hi-ink: #131A2B;
+  --track: #131A2B;
+  --good: #157F54;  --good-ink: #FFFFFF;
+  --bad: #C92A45;   --bad-ink: #FFFFFF;
+  --focus: #2456E6;
+  color-scheme: light;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E1630; --surface: #17213F; --ink: #EEF1F6; --muted: #9BA7C0; --line: #34416A;
+    --track: #2A3660; --good: #2FB57D; --good-ink: #0E1630; --bad: #F0667C; --bad-ink: #0E1630;
+    --focus: #FFD60A; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E1630; --surface: #17213F; --ink: #EEF1F6; --muted: #9BA7C0; --line: #34416A;
+  --track: #2A3660; --good: #2FB57D; --good-ink: #0E1630; --bad: #F0667C; --bad-ink: #0E1630;
+  --focus: #FFD60A; color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: inherit; }
+html { height: 100%; scroll-padding-top: env(safe-area-inset-top, 0px); }
+body {
+  margin: 0; min-height: 100%;
+  display: flex; flex-direction: column;
+  background: var(--bg); color: var(--ink);
+  font-family: "Archivo", "Helvetica Neue", Arial, system-ui, sans-serif;
+  font-size: 1.0625rem; line-height: 1.45;
+}
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* ---------- Header ---------- */
+.top {
+  display: flex; align-items: center; gap: .75rem;
+  padding: .7rem clamp(1rem, 4vw, 2rem);
+  border-bottom: 2px solid var(--ink);
+}
+.brand { font-stretch: 75%; font-weight: 800; font-size: 1.3rem; letter-spacing: -.01em; }
+.where { flex: 1; color: var(--muted); font-size: .95rem; min-width: 0; }
+.hosttag { font-size: .8rem; font-weight: 700; padding: .1rem .5rem; border: 2px solid var(--ink); border-radius: 4px; }
+
+/* ---------- Stage ---------- */
+main {
+  flex: 1; width: 100%; max-width: 46rem; margin: 0 auto;
+  padding: clamp(1.25rem, 4vw, 2.5rem) clamp(1rem, 4vw, 2rem) 2.5rem;
+}
+.kicker { margin: 0 0 .35rem; color: var(--muted); font-weight: 600; font-size: .95rem; }
+h1 {
+  margin: 0 0 .75rem; font-stretch: 75%; font-weight: 800;
+  font-size: clamp(2.2rem, 8vw, 3.6rem); line-height: 1.02; letter-spacing: -.02em;
+  overflow-wrap: anywhere;
+}
+h2 { margin: 1.75rem 0 .5rem; font-size: 1.05rem; font-weight: 700; }
+p { margin: 0 0 .9rem; max-width: 38rem; }
+.note { color: var(--muted); font-size: .95rem; }
+.err { color: var(--bad); font-weight: 600; }
+
+/* ---------- Question ---------- */
+.timer { display: flex; align-items: center; gap: 1rem; margin: .25rem 0 1rem; }
+.track { flex: 1; height: 14px; background: var(--track); border-radius: 3px; overflow: hidden; }
+.fill { height: 100%; background: var(--hi); transform-origin: left center; }
+.timer.low .fill { background: var(--bad); }
+.secs {
+  font-stretch: 62%; font-weight: 900; line-height: .9; min-width: 1.4ch; text-align: right;
+  font-size: clamp(3rem, 13vw, 5.5rem); font-variant-numeric: tabular-nums;
+}
+.q {
+  margin: 0 0 1.25rem; font-weight: 700; line-height: 1.15; letter-spacing: -.01em;
+  font-size: clamp(1.5rem, 4.6vw, 2.3rem); overflow-wrap: anywhere;
+}
+.opts { display: grid; gap: .7rem; grid-template-columns: 1fr; margin: 0 0 1rem; }
+@media (min-width: 36rem) { .opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.opt {
+  display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3.6rem;
+  padding: .6rem .8rem; text-align: left;
+  font: inherit; font-weight: 600; font-size: 1.1rem; color: var(--ink);
+  background: var(--surface); border: 2px solid var(--ink); border-radius: 6px;
+}
+button.opt { cursor: pointer; }
+button.opt:hover:not(:disabled) { background: color-mix(in srgb, var(--hi) 28%, var(--surface)); }
+button.opt:disabled { cursor: default; }
+.opt .letter {
+  flex: none; width: 2rem; height: 2rem; display: grid; place-items: center;
+  background: var(--ink); color: var(--bg); border-radius: 4px; font-weight: 800;
+}
+.opt .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.opt.picked { background: var(--hi); color: var(--hi-ink); border-color: var(--hi-ink); }
+.opt.picked .letter { background: var(--hi-ink); color: var(--hi); }
+.status { margin: 0 0 .5rem; font-weight: 700; font-size: 1.15rem; min-height: 1.6em; }
+
+/* ---------- Answer sheet (end of a round) ---------- */
+.review { margin: 1.25rem 0; padding-left: 1.7rem; }
+.review li { padding: 0 0 1rem .3rem; margin-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.review li::marker { font-weight: 800; }
+.review p { margin: 0 0 .3rem; }
+.rq { font-weight: 700; font-size: 1.15rem; line-height: 1.25; overflow-wrap: anywhere; }
+.ra strong { display: inline-block; padding: .05rem .5rem; font-size: 1.15rem; background: var(--hi); color: var(--hi-ink); border-radius: 4px; }
+.yours { font-weight: 600; }
+.yours.hit { color: var(--good); }
+.yours.miss { color: var(--bad); }
+
+/* ---------- Join form ---------- */
+.field { display: grid; gap: .35rem; margin: 1.25rem 0 .75rem; max-width: 24rem; }
+.field label { font-weight: 700; }
+.field input {
+  font: inherit; padding: .65rem .75rem; color: var(--ink);
+  background: var(--surface); border: 2px solid var(--ink); border-radius: 6px;
+}
+.btn {
+  font: inherit; font-weight: 700; padding: .7rem 1.1rem; cursor: pointer;
+  color: var(--bg); background: var(--ink); border: 2px solid var(--ink); border-radius: 6px;
+}
+.btn.ghost { color: var(--ink); background: transparent; }
+.btn.small { padding: .4rem .7rem; font-size: .9rem; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+/* ---------- Lists and scoreboard ---------- */
+.roster { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.roster li { padding: .25rem .6rem; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
+.rounds { margin: 0 0 1rem; padding-left: 1.4rem; }
+.scroll { overflow-x: auto; margin: 1rem 0; }
+.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.board th { text-align: left; font-size: .9rem; color: var(--muted); font-weight: 600; padding: .4rem .6rem; border-bottom: 2px solid var(--ink); white-space: nowrap; }
+.board td { padding: .6rem; border-bottom: 1px solid var(--line); }
+.board .num { text-align: right; white-space: nowrap; }
+.board td.total { font-weight: 800; font-size: 1.15rem; }
+.board .place { display: inline-block; min-width: 2.6rem; padding: .1rem .4rem; text-align: center; font-weight: 800; border-radius: 4px; }
+.board tr.lead .place { background: var(--hi); color: var(--hi-ink); }
+.board tr.me td { font-weight: 700; }
+.you { margin-left: .5rem; padding: 0 .35rem; font-size: .8rem; font-weight: 700; border: 1.5px solid currentColor; border-radius: 4px; }
+
+/* ---------- Host dock ---------- */
+.dock {
+  position: sticky; bottom: 0; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .75rem;
+  padding: .75rem clamp(1rem, 4vw, 2rem) calc(.75rem + env(safe-area-inset-bottom, 0px));
+  background: var(--surface); border-top: 2px solid var(--ink);
+}
+.dock .dstatus { flex: 1; min-width: 12rem; font-weight: 600; }
+.dock .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+
+/* ---------- Extras for the self-hosted version ---------- */
+.net { margin: 0; padding: .4rem clamp(1rem, 4vw, 2rem); background: var(--bad); color: var(--bad-ink); font-weight: 600; font-size: .95rem; max-width: none; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.link { padding: .3rem .6rem; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; user-select: all; }
+.detail { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .85rem; }
+.field:has(textarea) { max-width: none; }
+.field textarea {
+  width: 100%; padding: .65rem .75rem; resize: vertical; color: var(--ink);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9rem; line-height: 1.5;
+  background: var(--surface); border: 2px solid var(--ink); border-radius: 6px;
+}
+.field input[type="number"] { max-width: 8rem; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <span class="brand" id="brand">Team quiz</span>
+  <span class="where" id="where"></span>
+  <span class="hosttag" id="hosttag" hidden>Host</span>
+</header>
+<p class="net" id="net" role="status" hidden>Connection problem. Still trying.</p>
+
+<main id="stage"><h1>Loading the quiz</h1></main>
+<div class="dock" id="dock" hidden></div>
+
+<script>
+/*
+  HOW THIS PAGE WORKS (the short version)
+
+  The page is only the "front panel". Everything shared lives in a Supabase
+  database, in three tables:
+
+    quiz_docs     Two rows. 'state' is written only by the host and says which
+                  phase the quiz is in (lobby, intro, question, answers,
+                  roundEnd, final), which question is on screen, and the
+                  scores. 'config' holds the title and seconds per question.
+                  Every open page watches these rows, so when the host moves
+                  on, everybody's screen follows.
+    quiz_bank     The questions WITH the right answers. The database only
+                  lets the host read it, so players can't peek.
+    quiz_players  One row per player: their name and the answers they tapped.
+                  A player can read only their own row; the host reads all.
+
+  Players never type a password. The page quietly gives each browser its own
+  anonymous identity, so the database can tell players apart. The host signs
+  in with an email and password, and the database checks that account
+  against its list of hosts.
+
+  The host's page is the "controller": it sends each question and moves on
+  when the host says so. Nothing is marked or revealed during a round. At the
+  end of the round it reads everyone's answers once, marks the whole round,
+  and writes the answers and the new scores into the 'state' row together.
+*/
+(async function main() {
+  "use strict";
+
+  /* ---------- Settings ---------- */
+  const SUPABASE_URL = String(window.QUIZ_SUPABASE_URL || "").trim();
+  const SUPABASE_KEY = String(window.QUIZ_SUPABASE_KEY || "").trim();
+  // The Supabase library: a fixed version first, the current version 2 as a fallback.
+  const LIBRARY = [
+    "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0",
+    "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2",
+  ];
+  const ADVANCE_WAIT_MS = 1000;  // pause after time-up before the host can move on
+  const BASE_POINTS = 500;       // any correct answer
+  const SPEED_POINTS = 500;      // extra, scaled by how much time was left
+  const LETTERS = ["A", "B", "C", "D", "E", "F"];
+
+  /* ---------- Small helpers ---------- */
+  const fmt = (n) => Number(n || 0).toLocaleString("en-GB");
+  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  const str = (v) => (typeof v === "string" ? v : "");
+
+  // 1 -> "1st", 2 -> "2nd", 11 -> "11th" ...
+  function ordinal(n) {
+    const tens = n % 100;
+    if (tens >= 11 && tens <= 13) return n + "th";
+    return n + (["th", "st", "nd", "rd"][n % 10] || "th");
+  }
+
+  // Build a page element. Text always goes in as text, never as HTML, because
+  // names and questions are typed by other people.
+  function el(tag, props, ...kids) {
+    const node = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (v == null || v === false) continue;
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+        else node.setAttribute(k, v === true ? "" : v);
+      }
+    }
+    for (const kid of kids.flat()) {
+      if (kid == null || kid === false) continue;
+      node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+    return node;
+  }
+
+  // Repeatable shuffle: the same game and question always give the same
+  // order, so the host's page can reload mid-round and still mark it.
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function seededRandom(seed) {
+    let a = seed;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function shuffledOrder(seedText, n) {
+    const order = Array.from({ length: n }, (_, i) => i);
+    const rnd = seededRandom(hashStr(seedText));
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    return order;
+  }
+
+  // Points for a correct answer given how long it took.
+  function pointsFor(ms, limitMs) {
+    const used = Number.isFinite(ms) ? clamp(ms, 0, limitMs) : limitMs;
+    return BASE_POINTS + Math.round(SPEED_POINTS * (1 - used / limitMs));
+  }
+
+  // Turn the raw bank rows into a clean list of rounds, dropping anything
+  // malformed so one bad row can't break the quiz.
+  function parseBank(rows) {
+    const out = [];
+    for (const b of rows || []) {
+      const questions = [];
+      for (const item of Array.isArray(b.questions) ? b.questions : []) {
+        if (!item || typeof item.q !== "string" || !Array.isArray(item.options)) continue;
+        const options = item.options.map((o) => String(o)).slice(0, LETTERS.length);
+        const answer = Number(item.answer);
+        if (options.length < 2 || !Number.isInteger(answer) || answer < 0 || answer >= options.length) continue;
+        questions.push({ q: item.q, options, answer });
+      }
+      if (questions.length) out.push({ id: String(b.id), order: Number(b.sort) || 0, name: str(b.name) || "Round", questions });
+    }
+    out.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
+    return out;
+  }
+
+  // The question editor's plain-text format, one question per line:
+  //   # Round name
+  //   Question? | Right answer | Wrong answer | Wrong answer
+  function bankToText(list) {
+    return list.map((r) => ["# " + r.name, ...r.questions.map((q) =>
+      [q.q, q.options[q.answer], ...q.options.filter((_, i) => i !== q.answer)].join(" | "))].join("\n")).join("\n\n");
+  }
+  function textToBank(text) {
+    const out = [], errors = [];
+    let round = null;
+    String(text).split(/\r?\n/).forEach((raw, i) => {
+      const line = raw.trim(), n = i + 1;
+      if (!line) return;
+      if (line.startsWith("#")) {
+        round = { name: line.replace(/^#+\s*/, "").slice(0, 60) || "Round " + (out.length + 1), questions: [] };
+        out.push(round);
+        return;
+      }
+      const parts = line.split("|").map((s) => s.trim());
+      if (!round) { errors.push("Line " + n + ": start with a round heading, such as # General knowledge."); return; }
+      if (parts.length < 3 || parts.some((s) => !s)) {
+        errors.push("Line " + n + ": write the question, the right answer, then at least one wrong answer, separated by |.");
+        return;
+      }
+      if (parts.length > 1 + LETTERS.length) { errors.push("Line " + n + ": use no more than " + LETTERS.length + " answers."); return; }
+      if (new Set(parts.slice(1).map((s) => s.toLowerCase())).size !== parts.length - 1) {
+        errors.push("Line " + n + ": the same answer appears twice.");
+        return;
+      }
+      round.questions.push({ q: parts[0], options: parts.slice(1), answer: 0 });   // the right answer is listed first
+    });
+    out.forEach((r) => { if (!r.questions.length) errors.push("Round “" + r.name + "” has no questions."); });
+    if (!out.length && !errors.length) errors.push("Add at least one round.");
+    return { rounds: out, errors };
+  }
+
+  // Scores as a sorted list with places; equal totals share a place.
+  function ranked(scores) {
+    const rows = Object.entries(scores || {}).map(([uid, s]) => ({
+      uid, t: Number(s.t) || 0, r: Array.isArray(s.r) ? s.r : [], l: Number(s.l) || 0, k: str(s.k),
+    }));
+    rows.sort((a, b) => b.t - a.t || (a.uid < b.uid ? -1 : 1));
+    rows.forEach((row, i) => { row.place = i > 0 && rows[i - 1].t === row.t ? rows[i - 1].place : i + 1; });
+    return rows;
+  }
+
+  /* ---------- Page elements ---------- */
+  const stage = document.getElementById("stage");
+  const dock = document.getElementById("dock");
+  const brandEl = document.getElementById("brand");
+  const whereEl = document.getElementById("where");
+  const netEl = document.getElementById("net");
+
+  /* ---------- Live data ---------- */
+  let sb = null;                       // the Supabase connection
+  let me = { id: null, email: "", anonymous: true };
+  let isHost = false;
+  let config = { title: "Team quiz", seconds: 10 };
+  let state = null;                    // the 'state' row's contents
+  let ready = false;                   // first load finished
+  let myDoc = null;                    // this player's own row
+  let rounds = [], bankReady = false;  // host only
+  let playerDocs = [];                 // host only: player rows as last read
+  let players = new Map();             // host only: id -> row, this game only
+  let fatal = "", fatalDetail = "", loadSlow = false;
+  let liveOk = false;                  // is the live feed connected?
+  let docStamp = null;                 // "last changed" marks of the shared rows
+
+  // Local question clock. offsetMs covers someone arriving part-way through.
+  let clock = { qid: null, t0: 0, offsetMs: 0, limitMs: 10000, expired: false };
+  let localPick = null;                // the tap, shown at once while it saves
+  let pickError = "", joinError = "", joining = false;
+  let screenMode = null;               // null, "hostLogin" or "setup"
+  let busy = false, dockError = "", confirmReset = false, advanceTimer = 0;
+  let lastKey = "", lastDockKey = "", raf = 0;
+
+  const gameId = () => (state && state.game) || "g0";
+  const phaseNow = () => (state && state.phase) || "lobby";
+  const elapsed = () => clock.offsetMs + (performance.now() - clock.t0);
+  // The host may move on as soon as every player has answered, or once the
+  // time is up (plus a moment for late taps to land), whichever comes first.
+  const allAnswered = () => phaseNow() === "question" && players.size > 0 && answeredCount() === players.size;
+  const canAdvance = () => phaseNow() === "question" && clock.qid === state.qid &&
+    (allAnswered() || elapsed() >= clock.limitMs + ADVANCE_WAIT_MS);
+
+  function showFatal(text, detail) { fatal = text; fatalDetail = detail || ""; render(); }
+
+  /* ---------- Talking to Supabase ---------- */
+  // Every Supabase call answers with { data, error }. This hands back the
+  // data, or raises the error so the caller's try/catch deals with it.
+  function unwrap(res) { if (res.error) throw res.error; return res.data; }
+
+  // Turn a technical error into something a person can act on.
+  function explain(e) {
+    const msg = String((e && (e.message || e.error_description)) || e || "");
+    const code = String((e && e.code) || "");
+    const status = Number(e && e.status) || 0;
+    if (msg === "library") return "The Supabase library didn’t load. Your network may be blocking cdn.jsdelivr.net.";
+    if (/anonymous sign-?ins are disabled/i.test(msg)) {
+      return "Anonymous sign-ins are switched off for this Supabase project. The host can turn them on under Authentication, Sign In / Providers.";
+    }
+    if (status === 429 || /rate limit/i.test(msg)) {
+      return "Too many people have joined from this network in the last hour. The host can raise the limit in Supabase under Authentication, Rate Limits.";
+    }
+    if (["PGRST202", "PGRST205", "42P01", "42883"].includes(code) || /could not find the (function|table)/i.test(msg)) {
+      return "The quiz database isn’t set up yet. The host needs to run the setup script in the Supabase SQL Editor.";
+    }
+    if (code === "42501") return "The database is refusing access. Run the setup script again in the Supabase SQL Editor.";
+    if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+      return "The quiz database can’t be reached. Check your connection, and that the project address in the page is right.";
+    }
+    return "Something went wrong connecting to the quiz.";
+  }
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = resolve; s.onerror = reject;
+      document.head.append(s);
+    });
+  }
+  async function loadLibrary() {
+    for (const src of LIBRARY) {
+      if (window.supabase && window.supabase.createClient) return;
+      try { await loadScript(src); } catch (e) { /* try the next address */ }
+    }
+    if (!(window.supabase && window.supabase.createClient)) throw new Error("library");
+  }
+
+  // Work out who this browser is. A returning browser still has its identity
+  // saved; a new one is given an anonymous identity on the spot.
+  let usedSavedIdentity = false;
+  async function connect() {
+    sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    let session = unwrap(await sb.auth.getSession()).session;
+    usedSavedIdentity = !!session;
+    if (!session) session = unwrap(await sb.auth.signInAnonymously()).session;
+    me = { id: session.user.id, email: session.user.email || "", anonymous: session.user.is_anonymous === true };
+    isHost = unwrap(await sb.rpc("quiz_is_host")) === true;
+  }
+
+  // Wrap a loader so that overlapping calls queue up instead of racing:
+  // if it's asked again while running, it runs once more when it finishes.
+  function serial(fn) {
+    let running = false, again = false;
+    return async function run() {
+      if (running) { again = true; return; }
+      running = true;
+      try {
+        do { again = false; await fn(); } while (again);
+        netEl.hidden = true;
+      } catch (e) { console.warn(e); netEl.hidden = false; }
+      running = false;
+    };
+  }
+
+  const stampOf = (rows) => rows.map((r) => r.key + "@" + r.updated_at).sort().join("|");
+
+  async function loadQuiz() {
+    const rows = unwrap(await sb.from("quiz_docs").select("key, body, updated_at"));
+    docStamp = stampOf(rows);
+    const cfg = rows.find((r) => r.key === "config"), st = rows.find((r) => r.key === "state");
+    if (cfg && cfg.body) {
+      config = { title: str(cfg.body.title).slice(0, 60) || "Team quiz", seconds: clamp(Math.round(Number(cfg.body.seconds)) || 10, 3, 120) };
+    }
+    applyState(st ? st.body : null);
+  }
+  const refreshQuiz = serial(loadQuiz);
+  // A cheap check: has either shared row changed since we last read it?
+  const pollQuiz = serial(async () => {
+    const rows = unwrap(await sb.from("quiz_docs").select("key, updated_at"));
+    if (stampOf(rows) !== docStamp) await loadQuiz();
+  });
+
+  async function loadPlayers() {
+    const rows = unwrap(await sb.from("quiz_players").select("user_id, game, nick, answers").eq("game", gameId()));
+    playerDocs = rows.map((r) => ({ id: r.user_id, rec: { game: r.game, nick: r.nick, a: r.answers || {} } }));
+    players = rosterFrom(playerDocs);
+  }
+  const refreshPlayers = serial(async () => { await loadPlayers(); render(); });
+
+  async function loadBank() {
+    rounds = parseBank(unwrap(await sb.from("quiz_bank").select("id, sort, name, questions")));
+    bankReady = true;
+  }
+
+  async function loadMe() {
+    const row = unwrap(await sb.from("quiz_players").select("game, nick, answers").eq("user_id", me.id).maybeSingle());
+    myDoc = row ? { game: row.game, nick: row.nick, a: row.answers || {} } : null;
+  }
+
+  /* ---------- Names ---------- */
+  function nameNode(uid, nick) {
+    const ids = [...new Set([...Object.keys((state && state.scores) || {}), ...players.keys()])].sort();
+    const wrap = el("span", null, el("span", { class: "name", text: nick || "Player " + (ids.indexOf(uid) + 1) }));
+    if (uid === me.id) wrap.append(el("span", { class: "you", text: "you" }));
+    return wrap;
+  }
+
+  /* ---------- Question clock ---------- */
+  function syncClock(sawLiveChange) {
+    if (phaseNow() !== "question") { clock.qid = null; return; }
+    if (clock.qid === state.qid) return;
+    const limitMs = (Number(state.limit) || 10) * 1000;
+    // Watching the question arrive live: start a full countdown from now, so
+    // network delay doesn't eat into anyone's time. The host, and anyone who
+    // opens the page part-way through, count from the host's start time.
+    const offset = isHost || !sawLiveChange ? clamp(Date.now() - Number(state.startedAt || 0), 0, limitMs) : 0;
+    clock = { qid: state.qid, t0: performance.now(), offsetMs: offset, limitMs, expired: offset >= limitMs };
+    localPick = null; pickError = "";
+    startTicker();
+    // Redraw the host's controls at the moment the "next" button unlocks.
+    if (isHost) { clearTimeout(advanceTimer); advanceTimer = setTimeout(render, limitMs - offset + ADVANCE_WAIT_MS + 50); }
+  }
+  function paintTimer() {
+    if (!clock.qid) return;
+    const left = clock.limitMs - elapsed();
+    const fill = document.getElementById("fill");
+    const secs = document.getElementById("secs");
+    const timer = document.getElementById("timer");
+    if (fill) fill.style.transform = "scaleX(" + clamp(left / clock.limitMs, 0, 1) + ")";
+    if (secs) secs.textContent = String(Math.max(0, Math.ceil(left / 1000)));
+    if (timer) timer.classList.toggle("low", left <= 3000);
+  }
+  function loop() {
+    raf = 0;
+    if (!clock.qid) return;
+    paintTimer();
+    if (clock.limitMs - elapsed() <= 0) {
+      if (!clock.expired) { clock.expired = true; render(); }
+      return;
+    }
+    raf = requestAnimationFrame(loop);
+  }
+  function startTicker() { if (!raf) raf = requestAnimationFrame(loop); }
+
+  /* ---------- Applying new quiz state ---------- */
+  function applyState(body) {
+    // The host's own page is always the newest; ignore anything older.
+    if (isHost && body && state && (Number(body.seq) || 0) < (Number(state.seq) || 0)) return;
+    const oldGame = gameId();
+    state = body;
+    if (isHost) {
+      players = rosterFrom(playerDocs);
+      if (gameId() !== oldGame && ready) refreshPlayers();   // a reset changes who counts as joined
+    }
+    syncClock(ready);
+    render();
+  }
+
+  /* ---------- Player actions ---------- */
+  function myAnswer(qid) {
+    const saved = myDoc && myDoc.a && myDoc.a[qid];
+    if (saved && Number.isInteger(saved.c)) return saved;
+    return localPick && localPick.qid === qid ? localPick : null;
+  }
+  const isJoined = () => !!myDoc && myDoc.game === gameId();
+
+  async function join(input) {
+    if (joining) return;
+    const nick = input.value.trim().slice(0, 24);
+    if (!nick) { joinError = "Enter a name for the scoreboard."; return paintJoinError(); }
+    joining = true; joinError = ""; paintJoinError();
+    try {
+      unwrap(await sb.rpc("quiz_join", { p_nick: nick }));     // the database adds or resets this player's row
+      try { localStorage.setItem("quiz-nick", nick); } catch (e) { /* remembering the name is optional */ }
+      await loadMe();
+    } catch (e) {
+      console.warn(e);
+      joinError = "Joining didn’t work. Check your connection and try again.";
+    }
+    joining = false; paintJoinError(); render();
+  }
+  function paintJoinError() {
+    const node = document.getElementById("joinerr");
+    if (node) node.textContent = joinError;
+    const btn = document.getElementById("joinbtn");
+    if (btn) btn.disabled = joining;
+  }
+
+  async function pick(i) {
+    if (phaseNow() !== "question" || clock.qid !== state.qid) return;
+    if (clock.expired || elapsed() >= clock.limitMs || myAnswer(state.qid)) return;
+    const qid = state.qid;
+    const ms = Math.round(elapsed());
+    localPick = { qid, c: i, ms }; pickError = "";
+    render();
+    try {
+      // The database records the answer only for the live question, and only once.
+      unwrap(await sb.rpc("quiz_answer", { p_qid: qid, p_choice: i, p_ms: ms }));
+      await loadMe();
+      if (!(myDoc && myDoc.a && myDoc.a[qid])) throw new Error("answer not recorded");
+    } catch (e) {
+      console.warn(e);
+      if (localPick && localPick.qid === qid) localPick = null;
+      if (phaseNow() === "question" && state.qid === qid) pickError = "That answer didn’t save. Tap again if there’s time.";
+    }
+    render();
+  }
+
+  /* ---------- Host actions ---------- */
+  function rosterFrom(docs) {
+    const map = new Map();
+    for (const d of docs) if (d.rec && d.rec.game === gameId()) map.set(d.id, d.rec);
+    return map;
+  }
+  // Read everyone's rows directly, so marking never relies on a slow feed.
+  async function freshRoster() {
+    try { await loadPlayers(); } catch (e) { console.warn(e); }
+    return new Map(players);
+  }
+  const nickOf = (rec) => str(rec && rec.nick).slice(0, 24);
+
+  // The fields that carry through a whole round.
+  function carry() {
+    const s = state || {};
+    return {
+      game: gameId(), title: config.title, r: s.r, roundCount: s.roundCount, roundName: s.roundName,
+      roundNames: s.roundNames, qCount: s.qCount, q: s.q, limit: s.limit, scores: s.scores || {},
+    };
+  }
+
+  async function writeState(next) {
+    const prev = state;
+    next.seq = ((prev && Number(prev.seq)) || 0) + 1;
+    const show = (s) => { state = s; players = rosterFrom(playerDocs); syncClock(true); };
+    show(next); render();                                       // show it on the host's screen at once
+    try { unwrap(await sb.from("quiz_docs").upsert({ key: "state", body: next })); }
+    catch (e) { show(prev); throw e; }
+  }
+
+  async function startRound(r) {
+    const round = rounds[r];
+    if (!round) return;
+    const roster = await freshRoster();
+    const old = (state && state.scores) || {};
+    const scores = {};
+    for (const uid of new Set([...Object.keys(old), ...roster.keys()])) {
+      const s = old[uid] || {};
+      scores[uid] = {
+        t: Number(s.t) || 0,
+        r: rounds.map((_, i) => Number(s.r && s.r[i]) || 0),
+        l: 0,
+        k: roster.has(uid) ? nickOf(roster.get(uid)) : str(s.k),
+      };
+    }
+    await writeState({
+      game: gameId(), phase: "intro", title: config.title,
+      r, roundCount: rounds.length, roundName: round.name, roundNames: rounds.map((x) => x.name),
+      qCount: round.questions.length, q: -1, limit: config.seconds, scores,
+    });
+  }
+
+  const orderFor = (r, q) => shuffledOrder(gameId() + "|r" + r + "q" + q, rounds[r].questions[q].options.length);
+
+  async function showQuestion(r, q) {
+    const item = rounds[r] && rounds[r].questions[q];
+    if (!item) return;
+    const order = orderFor(r, q);
+    await writeState({
+      ...carry(), phase: "question", q, qid: "r" + r + "q" + q,
+      text: item.q, options: order.map((i) => item.options[i]),
+      limit: config.seconds, startedAt: Date.now(),
+    });
+  }
+
+  // End of a round: read everyone's answers once, mark the whole round, and
+  // show the answers with the new scores. Until this runs, nothing the
+  // players can read says which option was right.
+  async function markRound() {
+    if (phaseNow() !== "question") return;
+    const r = state.r, round = rounds[r];
+    if (!round) throw new Error("Round missing from the bank");
+    const limitMs = (Number(state.limit) || 10) * 1000;
+    const roster = await freshRoster();
+    if (phaseNow() !== "question" || state.r !== r) return;     // already done elsewhere
+
+    // The answer sheet: each question as players saw it, plus the right option.
+    const review = round.questions.map((item, q) => {
+      const order = orderFor(r, q);
+      return {
+        qid: "r" + r + "q" + q, text: item.q, options: order.map((i) => item.options[i]),
+        correct: order.indexOf(item.answer), dist: item.options.map(() => 0),   // dist: picks per option
+      };
+    });
+    const old = state.scores || {};
+    const scores = {};
+    for (const uid of new Set([...Object.keys(old), ...roster.keys()])) {
+      const s = old[uid] || {};
+      const rec = roster.get(uid);
+      const perQuestion = review.map((item) => {
+        const ans = rec && rec.a && rec.a[item.qid];
+        if (!ans || !Number.isInteger(ans.c) || ans.c < 0 || ans.c >= item.dist.length) return 0;
+        item.dist[ans.c] += 1;
+        return ans.c === item.correct ? pointsFor(Number(ans.ms), limitMs) : 0;
+      });
+      const roundTotal = perQuestion.reduce((a, b) => a + b, 0);
+      const perRound = Array.from({ length: state.roundCount }, (_, i) => Number(s.r && s.r[i]) || 0);
+      perRound[r] = roundTotal;     // set rather than added, so marking twice can't double-count
+      scores[uid] = {
+        t: perRound.reduce((a, b) => a + b, 0), r: perRound, l: roundTotal, p: perQuestion,
+        k: rec ? nickOf(rec) : str(s.k),
+      };
+    }
+    await writeState({ ...carry(), phase: "answers", review, scores });
+  }
+
+  const setPhase = (phase) => writeState({ ...carry(), phase });
+
+  // A new game id is all a reset needs: rows carrying the old id are ignored,
+  // and each one is overwritten when that player joins again.
+  async function resetQuiz() {
+    confirmReset = false;
+    await writeState({ game: "g" + Date.now().toString(36), phase: "lobby", title: config.title });
+  }
+
+  // Run one host action at a time, and say so if it fails.
+  async function act(fn) {
+    if (busy) return;
+    busy = true; dockError = ""; renderDock();
+    try { await fn(); }
+    catch (e) { console.error(e); dockError = "That didn’t save. Check your connection and try again."; }
+    busy = false; render();
+  }
+
+  // Save the title, the time limit and the question list from the editor.
+  async function saveSetup(title, seconds, text, errBox, btn) {
+    const parsed = textToBank(text);
+    if (parsed.errors.length) {
+      errBox.replaceChildren(...parsed.errors.slice(0, 8).map((t) => el("div", { text: t })));
+      return;
+    }
+    const rows = parsed.rounds.map((r, i) => ({
+      id: "r" + String(i + 1).padStart(2, "0"), sort: i + 1, name: r.name, questions: r.questions,
+    }));
+    const body = { title: title.trim().slice(0, 60) || "Team quiz", seconds: clamp(Math.round(Number(seconds)) || 10, 3, 120) };
+    btn.disabled = true; errBox.textContent = "";
+    try {
+      unwrap(await sb.from("quiz_docs").upsert({ key: "config", body }));
+      unwrap(await sb.from("quiz_bank").upsert(rows));                               // add or replace these rounds
+      unwrap(await sb.from("quiz_bank").delete().not("id", "in", "(" + rows.map((r) => r.id).join(",") + ")"));  // drop any left over
+      await loadBank(); await loadQuiz();
+      screenMode = null; render();
+    } catch (e) {
+      console.warn(e);
+      errBox.textContent = "Saving didn’t work: " + ((e && e.message) || "check your connection");
+      btn.disabled = false;
+    }
+  }
+
+  /* ---------- Screens ---------- */
+  function messageView(title, body, detail) {
+    return [el("h1", { text: title }), body ? el("p", { text: body }) : null, detail ? el("p", { class: "note detail", text: detail }) : null];
+  }
+
+  function field(label, input, hint) {
+    return el("div", { class: "field" }, el("label", { for: input.id, text: label }), input, hint ? el("span", { class: "note", text: hint }) : null);
+  }
+
+  function joinView() {
+    const late = phaseNow() !== "lobby";
+    let remembered = "";
+    try { remembered = localStorage.getItem("quiz-nick") || ""; } catch (e) { /* fine without it */ }
+    const input = el("input", {
+      id: "nick", type: "text", maxlength: "24", autocomplete: "off", value: remembered,
+      placeholder: "Your name or team name",
+      onkeydown: (e) => { if (e.key === "Enter") join(input); },
+    });
+    const stranger = !me.anonymous && !isHost;   // signed in with a password, but not on the host list
+    return [
+      el("h1", { text: config.title }),
+      late ? el("p", { text: "The quiz has started. Join now and you’ll come in at the next question." }) : null,
+      field("Name on the scoreboard", input, "Use your own name, or a team name if you’re sharing a screen."),
+      el("p", { class: "err", id: "joinerr", role: "alert", text: joinError }),
+      el("button", { class: "btn", id: "joinbtn", type: "button", text: "Join the quiz", onclick: () => join(input) }),
+      el("p", { class: "note", style: "margin-top:1rem", text: "Your name and score are shown to everyone playing." }),
+      stranger ? el("p", { class: "err", text: "You’re signed in as " + me.email + ", but that account isn’t registered as the quiz host. Check the email in the setup script, run it again in Supabase, then reload this page." }) : null,
+      el("p", { style: "margin-top:2.5rem" }, stranger
+        ? el("button", { class: "btn ghost small", type: "button", text: "Sign out", onclick: signOut })
+        : el("button", { class: "btn ghost small", type: "button", text: "Host sign-in", onclick: () => { screenMode = "hostLogin"; render(); } })),
+    ];
+  }
+
+  async function signOut() {
+    try { await sb.auth.signOut(); } catch (e) { console.warn(e); }
+    location.reload();
+  }
+
+  function hostLoginView() {
+    const email = el("input", { id: "hemail", type: "email", autocomplete: "username" });
+    const pass = el("input", { id: "hpass", type: "password", autocomplete: "current-password", onkeydown: (e) => { if (e.key === "Enter") go(); } });
+    const err = el("p", { class: "err", role: "alert" });
+    const btn = el("button", { class: "btn", type: "button", text: "Sign in as host", onclick: go });
+    async function go() {
+      btn.disabled = true; err.textContent = "";
+      const res = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
+      if (res.error) { err.textContent = "That didn’t work: " + res.error.message; btn.disabled = false; return; }
+      location.reload();     // start again as the host
+    }
+    return [
+      el("h1", { text: "Host sign-in" }),
+      el("p", { text: "Use the email and password of the host account you created in Supabase." }),
+      field("Email", email), field("Password", pass), err,
+      el("div", { class: "row" }, btn,
+        el("button", { class: "btn ghost", type: "button", text: "Back", onclick: () => { screenMode = null; render(); } })),
+    ];
+  }
+
+  function playerLobby() {
+    return [
+      el("h1", { text: "You’re in" }),
+      el("p", { text: "The quiz starts when the host is ready. Keep this page open." }),
+      el("h2", { text: "How scoring works" }),
+      el("p", { text: "You get " + config.seconds + " seconds per question. A correct answer scores " + BASE_POINTS +
+        " points, plus up to " + SPEED_POINTS + " more the faster you are. Your first tap is final. Answers and scores are shown at the end of each round." }),
+    ];
+  }
+
+  function hostLobby() {
+    const link = location.origin + location.pathname;
+    return [
+      el("h1", { text: config.title }),
+      el("p", { text: "Share this link with your team. Anyone who opens it can enter a name and join." }),
+      el("p", { class: "row" }, el("span", { class: "link", text: link }),
+        el("button", { class: "btn ghost small", type: "button", text: "Copy link", onclick: async (e) => {
+          try { await navigator.clipboard.writeText(link); e.target.textContent = "Copied"; }
+          catch (err) { e.target.textContent = "Select the link and copy it"; }
+        } })),
+      el("h2", null, "Players joined: ", el("span", { id: "pcount", text: "0" })),
+      el("ul", { class: "roster", id: "roster" }),
+      el("h2", { text: "Rounds" }),
+      rounds.length
+        ? el("ol", { class: "rounds" }, rounds.map((r) =>
+            el("li", { text: r.name + ", " + r.questions.length + (r.questions.length === 1 ? " question" : " questions") })))
+        : el("p", { text: "No questions yet. Add some with the button below." }),
+      el("p", null, el("button", { class: "btn ghost", type: "button", text: "Edit questions and settings",
+        onclick: () => { screenMode = "setup"; render(); } })),
+      el("p", { class: "note", text: config.seconds + " seconds per question. Right answers stay hidden until you show them at the end of each round, so it’s safe to share your screen." }),
+    ];
+  }
+
+  function setupView() {
+    const title = el("input", { id: "stitle", type: "text", maxlength: "60", value: config.title });
+    const seconds = el("input", { id: "ssecs", type: "number", min: "3", max: "120", value: String(config.seconds) });
+    const text = el("textarea", { id: "sbank", rows: "16", spellcheck: "false" });
+    text.value = bankToText(rounds);
+    const errBox = el("div", { class: "err", role: "alert" });
+    const save = el("button", { class: "btn", type: "button", text: "Save questions and settings",
+      onclick: () => saveSetup(title.value, seconds.value, text.value, errBox, save) });
+    return [
+      el("h1", { text: "Questions and settings" }),
+      field("Quiz title", title),
+      field("Seconds per question", seconds),
+      field("Questions", text, "Start each round with # and its name. Then one question per line: the question, the right answer, then the wrong answers, separated by |. The answers are shuffled for players."),
+      el("p", { class: "note detail", text: "# Sport\nHow many rings are on the Olympic flag? | Five | Four | Six | Seven" }),
+      errBox,
+      el("div", { class: "row" }, save,
+        el("button", { class: "btn ghost", type: "button", text: "Cancel", onclick: () => { screenMode = null; render(); } })),
+    ];
+  }
+
+  function introView() {
+    return [
+      el("p", { class: "kicker", text: "Round " + (state.r + 1) + " of " + state.roundCount }),
+      el("h1", { text: str(state.roundName) }),
+      el("p", { text: state.qCount + (state.qCount === 1 ? " question, " : " questions, ") + (Number(state.limit) || config.seconds) + " seconds each." }),
+      isHost ? null : el("p", { class: "note", text: "Get ready. The first question appears when the host starts it." }),
+    ];
+  }
+
+  // The question with its options. Players get buttons; the host's copy is
+  // display only. Nothing here shows which option is right.
+  function questionBlock() {
+    const mine = isHost ? null : myAnswer(state.qid);
+    const locked = clock.expired || !!mine;
+    const options = (state.options || []).map((text, i) => {
+      const cls = "opt" + (mine && mine.c === i ? " picked" : "");
+      const kids = [el("span", { class: "letter", text: LETTERS[i] }), el("span", { class: "label", text: String(text) })];
+      return isHost
+        ? el("div", { class: cls }, kids)
+        : el("button", { class: cls, type: "button", disabled: locked, onclick: () => pick(i) }, kids);
+    });
+    return [
+      el("p", { class: "kicker", text: str(state.roundName) + ", question " + (state.q + 1) + " of " + state.qCount }),
+      el("div", { class: "timer", id: "timer", role: "timer", "aria-label": "Seconds left" },
+        el("div", { class: "track" }, el("div", { class: "fill", id: "fill" })),
+        el("div", { class: "secs", id: "secs", text: String(Number(state.limit) || 10) })),
+      el("h1", { class: "q", text: str(state.text) }),
+      el("div", { class: "opts" }, options),
+    ];
+  }
+
+  function standing() {
+    const rows = ranked(state.scores);
+    const mine = rows.find((row) => row.uid === me.id);
+    if (!mine) return "";
+    return "You have " + fmt(mine.t) + " points and you’re " + ordinal(mine.place) + " of " + rows.length + ".";
+  }
+
+  function questionView() {
+    const waiting = clock.expired ? " Waiting for the host to move on." : "";
+    let status = "";
+    if (isHost) status = clock.expired ? "Time’s up." : "";
+    else if (myAnswer(state.qid)) status = "Answer locked in." + waiting;
+    else if (clock.expired) status = "Time’s up." + waiting;
+    return [
+      ...questionBlock(),
+      el("p", { class: "status", "aria-live": "polite", text: status }),
+      pickError ? el("p", { class: "err", role: "alert", text: pickError }) : null,
+    ];
+  }
+
+  // End of a round: every question with its right answer, and how you did.
+  function answersView() {
+    const review = Array.isArray(state.review) ? state.review : [];
+    const playerCount = Object.keys(state.scores || {}).length;
+    const mineScore = (state.scores && state.scores[me.id]) || {};
+    let rightCount = 0;
+    const items = review.map((item, i) => {
+      const options = Array.isArray(item.options) ? item.options : [];
+      const right = Number(Array.isArray(item.dist) && item.dist[item.correct]) || 0;
+      let yours = null;
+      if (!isHost) {
+        const mine = myAnswer(item.qid);
+        if (!mine) yours = el("p", { class: "yours miss", text: "You didn’t answer in time." });
+        else if (mine.c === item.correct) {
+          rightCount += 1;
+          yours = el("p", { class: "yours hit", text: "You got it, +" + fmt(mineScore.p && mineScore.p[i]) + " points." });
+        } else yours = el("p", { class: "yours miss", text: "You answered " + String(options[mine.c]) + "." });
+      }
+      return el("li", null,
+        el("p", { class: "rq", text: str(item.text) }),
+        el("p", { class: "ra" }, el("strong", { text: String(options[item.correct]) })),
+        yours,
+        el("p", { class: "note", text: right + " of " + playerCount + (playerCount === 1 ? " player" : " players") + " got it right" }));
+    });
+    return [
+      el("p", { class: "kicker", text: "Round " + (state.r + 1) + " of " + state.roundCount }),
+      el("h1", { text: "Answers: " + str(state.roundName) }),
+      isHost ? null : el("p", { text: "You got " + rightCount + " of " + review.length + " right and scored " + fmt(mineScore.l) + " points this round." }),
+      el("ol", { class: "review" }, items),
+    ];
+  }
+
+  function boardView(final) {
+    const rows = ranked(state.scores);
+    const names = Array.isArray(state.roundNames) ? state.roundNames : [];
+    // In the final table the total comes straight after the name, so it is
+    // visible on a phone without scrolling across the round columns.
+    const head = [el("th", { text: "Place" }), el("th", { text: "Player" })];
+    if (final) {
+      head.push(el("th", { class: "num", text: "Total" }));
+      names.forEach((n, i) => head.push(el("th", { class: "num", title: String(n), text: "R" + (i + 1) })));
+    } else {
+      head.push(el("th", { class: "num", text: "This round" }), el("th", { class: "num", text: "Total" }));
+    }
+    const body = rows.map((row) => {
+      const cells = [
+        el("td", null, el("span", { class: "place", text: ordinal(row.place) })),
+        el("td", null, nameNode(row.uid, row.k)),
+      ];
+      const total = el("td", { class: "num total", text: fmt(row.t) });
+      if (final) { cells.push(total); names.forEach((_, i) => cells.push(el("td", { class: "num", text: fmt(row.r[i]) }))); }
+      else cells.push(el("td", { class: "num", text: "+" + fmt(row.r[state.r]) }), total);
+      return el("tr", { class: (row.place === 1 ? "lead " : "") + (row.uid === me.id ? "me" : "") }, cells);
+    });
+    return [
+      final ? null : el("p", { class: "kicker", text: "Round " + (state.r + 1) + " of " + state.roundCount + " complete" }),
+      el("h1", { text: final ? "Final scores" : "Scores after " + str(state.roundName) }),
+      isHost ? null : el("p", { text: standing() }),
+      rows.length
+        ? el("div", { class: "scroll" }, el("table", { class: "board" }, el("thead", null, el("tr", null, head)), el("tbody", null, body)))
+        : el("p", { text: "Nobody has joined yet." }),
+    ];
+  }
+
+  // Which screen to show. The key changes only when the screen really needs
+  // redrawing, so a countdown tick or a new player never wipes a text box.
+  function currentView() {
+    if (fatal) return { key: "fatal|" + fatal, build: () => messageView("The quiz can’t load", fatal, fatalDetail) };
+    if (!ready) {
+      return { key: "load|" + loadSlow, build: () => messageView("Loading the quiz", loadSlow ? "This is taking a while. Still trying." : "") };
+    }
+    const g = gameId(), phase = phaseNow();
+    if (!isHost) {
+      if (screenMode === "hostLogin") return { key: "hostlogin", build: hostLoginView };
+      if (!isJoined()) return { key: "join|" + g + "|" + (phase === "lobby"), build: joinView };
+    }
+    if (isHost && screenMode === "setup" && phase === "lobby") return { key: "setup", build: setupView };
+    const who = isHost ? "h|" : "p|";
+    if (phase === "intro") return { key: who + "intro|" + g + state.r, build: introView };
+    if (phase === "question") {
+      const mine = isHost ? null : myAnswer(state.qid);
+      return { key: who + "q|" + g + state.qid + "|" + (mine ? mine.c : "-") + "|" + clock.expired + "|" + pickError, build: questionView };
+    }
+    if (phase === "answers") return { key: who + "ans|" + g + state.r, build: answersView };
+    if (phase === "roundEnd") return { key: who + "re|" + g + state.r, build: () => boardView(false) };
+    if (phase === "final") return { key: who + "final|" + g, build: () => boardView(true) };
+    if (isHost) return { key: "h|lobby|" + g + "|" + config.title + config.seconds + "|" + rounds.map((r) => r.name + r.questions.length).join(","), build: hostLobby };
+    return { key: "p|lobby|" + g + "|" + config.seconds, build: playerLobby };
+  }
+
+  /* ---------- Host control bar ---------- */
+  function answeredCount() {
+    let n = 0;
+    for (const rec of players.values()) if (rec.a && rec.a[state.qid]) n += 1;
+    return n;
+  }
+  function dockStatus() {
+    if (dockError) return dockError;
+    const n = players.size, people = n === 1 ? "1 player" : n + " players";
+    switch (phaseNow()) {
+      case "lobby": return rounds.length ? people + " joined" : "Add questions to start";
+      case "intro": return people + " in";
+      case "question": return allAnswered() ? "Everyone has answered"
+        : (canAdvance() ? "Time’s up. " : "") + answeredCount() + " of " + n + " answered";
+      case "answers": return "Answers showing";
+      case "roundEnd": return "Round scores showing";
+      default: return "Quiz finished";
+    }
+  }
+  function renderDock() {
+    if (!isHost || !ready || fatal || screenMode === "setup") { dock.hidden = true; lastDockKey = ""; return; }
+    dock.hidden = false;
+    const phase = phaseNow();
+    const key = [phase, gameId(), state && state.qid, state && state.r, busy, rounds.length, confirmReset, canAdvance()].join("|");
+    if (key !== lastDockKey) {
+      lastDockKey = key;
+      const actions = el("div", { class: "actions" });
+      const button = (label, fn, ghost) => el("button", {
+        class: "btn" + (ghost ? " ghost" : ""), type: "button", disabled: busy, text: label, onclick: () => act(fn),
+      });
+      if (confirmReset) {
+        actions.append(
+          el("span", { text: "Clear all scores and remove every player?" }),
+          button("Reset quiz", resetQuiz),
+          el("button", { class: "btn ghost", type: "button", text: "Keep playing", onclick: () => { confirmReset = false; render(); } }));
+      } else {
+        const r = state ? state.r : 0, q = state ? state.q : -1;
+        if (phase === "lobby" && rounds.length) actions.append(button("Start round 1: " + rounds[0].name, () => startRound(0)));
+        if (phase === "intro") actions.append(button("Show question 1", () => showQuestion(r, 0)));
+        if (phase === "question") {
+          // Locked until everyone has answered or the time is up.
+          const next = q + 1 < state.qCount
+            ? button("Next question", () => showQuestion(r, q + 1))
+            : button("Show answers", markRound);
+          next.disabled = busy || !canAdvance();
+          actions.append(next);
+        }
+        if (phase === "answers") actions.append(button("Show round scores", () => setPhase("roundEnd")));
+        if (phase === "roundEnd") {
+          actions.append(rounds[r + 1]
+            ? button("Start round " + (r + 2) + ": " + rounds[r + 1].name, () => startRound(r + 1))
+            : button("Show final scores", () => setPhase("final")));
+        }
+        if (state) {
+          actions.append(el("button", { class: "btn ghost small", type: "button", disabled: busy, text: "Reset quiz",
+            onclick: () => { confirmReset = true; render(); } }));
+        }
+        if (phase === "lobby") actions.append(el("button", { class: "btn ghost small", type: "button", text: "Sign out", onclick: signOut }));
+      }
+      dock.replaceChildren(el("span", { class: "dstatus", id: "dstatus", role: "status" }), actions);
+    }
+    document.getElementById("dstatus").textContent = dockStatus();
+  }
+
+  // Small live bits that change without the whole screen being redrawn.
+  function refreshDynamic() {
+    const roster = document.getElementById("roster");
+    if (roster) {
+      const ids = [...players.keys()].sort();
+      roster.replaceChildren(...ids.map((uid) => el("li", null, nameNode(uid, nickOf(players.get(uid))))));
+      document.getElementById("pcount").textContent = String(ids.length);
+    }
+  }
+
+  function render() {
+    brandEl.textContent = config.title; document.title = config.title;
+    const phase = phaseNow();
+    whereEl.textContent = state && state.roundCount && phase !== "lobby" && phase !== "final"
+      ? "Round " + (state.r + 1) + " of " + state.roundCount : "";
+    const view = currentView();
+    if (view.key !== lastKey) {
+      lastKey = view.key;
+      stage.replaceChildren(...view.build().filter(Boolean));
+      paintTimer();
+    }
+    renderDock();
+    refreshDynamic();
+  }
+
+  /* ---------- Start-up ---------- */
+  render();
+  if (!/^https:\/\/.+/.test(SUPABASE_URL) || !SUPABASE_KEY || SUPABASE_KEY.startsWith("PASTE")) {
+    return showFatal("This page isn’t connected to a Supabase project yet. Paste your project address and publishable key into the two lines at the top of the file.");
+  }
+  const slowTimer = setTimeout(() => { loadSlow = true; render(); }, 10000);
+  try {
+    await loadLibrary();
+    try { await connect(); }
+    catch (first) {
+      // A saved identity that no longer exists: forget it and start afresh, once.
+      // (Not when the database itself is missing, which a new identity can't fix.)
+      const dbProblem = /^(PGRST|42)/.test(String((first && first.code) || ""));
+      if (!usedSavedIdentity || dbProblem) throw first;
+      try { await sb.auth.signOut({ scope: "local" }); } catch (e) { /* nothing saved */ }
+      await connect();
+    }
+    await Promise.all([loadQuiz(), isHost ? loadBank() : loadMe(), isHost ? loadPlayers() : null]);
+  } catch (e) {
+    console.error(e);
+    clearTimeout(slowTimer);
+    return showFatal(explain(e), e && e.message && e.message !== "library" ? "Details: " + e.message : "");
+  }
+  clearTimeout(slowTimer);
+  ready = true;
+  document.getElementById("hosttag").hidden = !isHost;
+  if (isHost) players = rosterFrom(playerDocs);
+  syncClock(false);
+  render();
+
+  // Live feed: Supabase tells this page the moment a watched table changes.
+  let channel = sb.channel("quiz-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "quiz_docs" }, () => refreshQuiz());
+  if (isHost) {
+    channel = channel.on("postgres_changes", { event: "*", schema: "public", table: "quiz_players" }, () => refreshPlayers());
+  }
+  channel.subscribe((status) => { liveOk = status === "SUBSCRIBED"; });
+
+  // Safety net: if the live feed is blocked (some office networks block it),
+  // check for changes every 2 seconds instead; otherwise just every 10.
+  let beat = 0;
+  setInterval(() => {
+    beat += 1;
+    if (document.hidden) return;
+    if (!liveOk || beat % 5 === 0) pollQuiz();
+    const phase = phaseNow();
+    if (isHost && ["lobby", "intro", "question"].includes(phase) && (!liveOk || beat % 4 === 0)) refreshPlayers();
+  }, 2000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if (clock.qid) startTicker();
+    refreshQuiz();
+    if (isHost) refreshPlayers();
+  });
+})();
+</script>
+</body>
+</html>
