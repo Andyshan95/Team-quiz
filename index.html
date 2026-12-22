@@ -236,14 +236,24 @@ input[type="file"] { max-width: 100%; min-width: 0; }
 .given li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 
 /* ---------- Player photos ---------- */
-.avatar { flex: none; width: 2rem; height: 2rem; border-radius: 50%; object-fit: cover; vertical-align: middle; background: var(--surface); border: 1.5px solid var(--ink); }
-.avatar.blank { display: inline-grid; place-items: center; font-weight: 800; font-size: .95rem; line-height: 1; color: var(--ink); letter-spacing: 0; }
-.avatar.big { width: 4.5rem; height: 4.5rem; border-width: 2px; }
-.avatar.blank.big { font-size: 2.1rem; }
-.who { display: inline-flex; align-items: center; gap: .5rem; }
-.fastest .fastname { display: flex; align-items: center; gap: .8rem; margin: .25rem 0; }
+/* --av is the picture's size. Each place a photo appears sets its own. */
+.avatar { --av: 5rem; flex: none; width: var(--av); height: var(--av); border-radius: 50%; object-fit: cover; vertical-align: middle; background: var(--surface); border: 2px solid var(--ink); }
+.avatar.blank { display: inline-grid; place-items: center; font-weight: 800; font-size: calc(var(--av) * .45); line-height: 1; color: var(--ink); letter-spacing: 0; }
+.avatar.big { --av: clamp(9rem, 40vw, 13rem); border-width: 3px; }           /* join screen and player lobby */
+.roster .avatar { --av: 9rem; border-width: 3px; }                           /* host lobby */
+.board .avatar { --av: clamp(4.5rem, 11vw, 7rem); }                          /* scoreboards */
+.fastest .avatar.big { --av: clamp(11rem, 46vw, 22rem); border-width: 4px; } /* quickest-player screen */
+@media (max-width: 30rem) {            /* phones: photo above the name, so the Total column stays on screen */
+  .board th, .board td { padding-left: .3rem; padding-right: .3rem; }
+  .board .avatar { --av: 4.25rem; }
+  .board .who { flex-direction: column; align-items: flex-start; gap: .25rem; }
+}
+.who { display: inline-flex; align-items: center; gap: 1rem; }
+.board .who .name { font-size: 1.2rem; font-weight: 600; }      /* a name to match the bigger photo */
+.fastest .fastname { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; margin: .5rem 0; }
 .fastest .avatar { border-color: var(--hi-ink); }
-.roster li { display: inline-flex; align-items: center; gap: .45rem; }
+.roster { gap: .75rem; }
+.roster li { display: inline-flex; flex-direction: column; align-items: center; gap: .45rem; padding: .75rem; text-align: center; font-weight: 600; }
 
 /* ---------- Music rounds ---------- */
 .songno { margin: .25rem 0 1rem; font-stretch: 75%; font-weight: 800; font-size: clamp(3.2rem, 15vw, 6.5rem); line-height: 1; letter-spacing: -.02em; }
@@ -732,7 +742,7 @@ input[type="file"] { max-width: 100%; min-width: 0; }
   // Crop a chosen picture to a small square before it is uploaded.
   async function shrinkAvatar(file) {
     const bitmap = await createImageBitmap(file);
-    const side = Math.min(bitmap.width, bitmap.height), size = 256;
+    const side = Math.min(bitmap.width, bitmap.height), size = 1024;   // large enough to stay sharp at the biggest size it is shown
     const canvas = document.createElement("canvas");
     canvas.width = size; canvas.height = size;
     const ctx = canvas.getContext("2d");
